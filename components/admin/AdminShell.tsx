@@ -110,7 +110,8 @@ export function AdminShell({ children, userEmail }: AdminShellProps) {
   }, [pathname, isMobile]);
 
   const pageTitle =
-    pageTitles[pathname] ?? (pathname.startsWith('/admin/requests/') ? 'Request' : 'Admin');
+    pageTitles[pathname] ??
+    (pathname.startsWith('/admin/requests/') ? 'Request' : pathname.startsWith('/admin/packages/') ? 'Package' : 'Admin');
 
   return (
     <div className="min-h-screen bg-[#121113] flex">

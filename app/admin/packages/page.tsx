@@ -1,11 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { NewPackageForm } from '@/components/admin/NewPackageForm'
 import { BODY, CARD_BORDER, CONTROL_BORDER, FOCUS_RING, SECONDARY, TAP } from '@/components/admin/requests/ui'
 import {
-  EDIT_EXPLAINER, NETWORK_ERROR, canStartDraft, liveLabel, openLabel, parsePackagePage, startDraftError,
-  type PackageRow,
+  EDIT_EXPLAINER, NETWORK_ERROR, canStartDraft, editorPath, liveLabel, openLabel, parsePackagePage, parseStartedDraft,
+  startDraftError, type PackageRow,
 } from '@/lib/admin-package-ui'
 
 type Load = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; rows: PackageRow[] }
@@ -31,6 +33,7 @@ async function loadAll(archived: boolean, signal: AbortSignal): Promise<PackageR
 }
 
 export default function AdminPackagesPage() {
+  const router = useRouter()
   const [archived, setArchived] = useState(false)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [reloadTick, setReloadTick] = useState(0)
@@ -63,7 +66,12 @@ export default function AdminPackagesPage() {
     try {
       const res = await fetch(`/api/v1/admin/packages/${p.id}/versions`, { method: 'POST' })
       if (res.ok) {
-        setRowMessage({ id: p.id, text: 'Draft started. The editor opens from this list in a later update.', error: false })
+        const versionId = parseStartedDraft(await res.json().catch(() => null))
+        if (versionId) {
+          router.push(editorPath(p.id, versionId))
+          return // leaving the page; the button stays disabled until it unmounts
+        }
+        setRowMessage({ id: p.id, text: 'Draft started. Open it from the list.', error: false })
         reload()
       } else {
         setRowMessage({ id: p.id, text: startDraftError(res.status, await res.json().catch(() => null)), error: true })
@@ -108,7 +116,12 @@ export default function AdminPackagesPage() {
       {creating && (
         <NewPackageForm
           onCancel={() => setCreating(false)}
-          onCreated={() => { setCreating(false); setNotice('Package created with its first draft.'); reload() }}
+          onCreated={created => {
+            if (created) { router.push(editorPath(created.packageId, created.versionId)); return }
+            setCreating(false)
+            setNotice('Package created with its first draft. Open it from the list.')
+            reload()
+          }}
         />
       )}
 
@@ -164,6 +177,17 @@ export default function AdminPackagesPage() {
                 </div>
                 <div><dt className="inline text-[#7DD8E8]">Versions: </dt><dd className="inline">{p.version_count}</dd></div>
               </dl>
+
+              {p.open_version && (
+                <div className="mt-4">
+                  <Link
+                    href={editorPath(p.id, p.open_version.id)}
+                    className={`${BTN} inline-flex w-full items-center justify-center border ${CONTROL_BORDER} text-white hover:bg-white/10 sm:w-auto`}
+                  >
+                    {p.open_version.status === 'in_review' ? 'View draft' : 'Open draft editor'}
+                  </Link>
+                </div>
+              )}
 
               {canStartDraft(p) && (
                 <div className="mt-4">

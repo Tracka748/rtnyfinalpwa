@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  canStartDraft, createPackageError, liveLabel, openLabel, parsePackagePage, parseThemes, startDraftError,
+  canStartDraft, createPackageError, editorPath, liveLabel, openLabel, parseCreatedPackage, parsePackagePage,
+  parseStartedDraft, parseThemes, startDraftError,
   type PackageRow,
 } from './admin-package-ui'
 
@@ -87,5 +88,22 @@ describe('error messages', () => {
     expect(startDraftError(404, null)).toBe('Package not found.')
     expect(startDraftError(400, { error: 'package has no live version or is not active' })).toBe('package has no live version or is not active')
     expect(startDraftError(500, { error: 'PGSECRET' })).not.toContain('PGSECRET')
+  })
+})
+
+describe('editor navigation helpers', () => {
+  it('reads the ids the create and start-draft routes return', () => {
+    expect(parseCreatedPackage({ success: true, data: { package_id: 'p', version_id: 'v', revision: 1 } })).toEqual({ packageId: 'p', versionId: 'v' })
+    expect(parseCreatedPackage({ success: true, data: { package_id: 'p' } })).toBeNull()
+    expect(parseCreatedPackage({ success: false })).toBeNull()
+    expect(parseCreatedPackage(null)).toBeNull()
+    expect(parseStartedDraft({ success: true, data: { version_id: 'v' } })).toBe('v')
+    expect(parseStartedDraft({ success: true, data: {} })).toBeNull()
+    expect(parseStartedDraft([])).toBeNull()
+  })
+
+  it('builds the editor path and encodes the ids', () => {
+    expect(editorPath('p1', 'v1')).toBe('/admin/packages/p1/versions/v1')
+    expect(editorPath('a/b', 'c d')).toBe('/admin/packages/a%2Fb/versions/c%20d')
   })
 })

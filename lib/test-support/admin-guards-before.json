@@ -486,6 +486,7 @@
     "/admin/invites": "admin-layout",
     "/admin/orders": "admin-layout",
     "/admin/packages": "admin-layout",
+    "/admin/packages/[id]/versions/[versionId]": "admin-layout",
     "/admin/partners": "admin-layout",
     "/admin/partners/[id]/edit": "admin-layout",
     "/admin/partners/[id]/offers": "admin-layout",

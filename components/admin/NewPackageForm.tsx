@@ -4,11 +4,12 @@ import { useEffect, useId, useState } from 'react'
 import { BODY, CARD_BORDER, CONTROL_BORDER, FOCUS_RING, SECONDARY, TAP } from '@/components/admin/requests/ui'
 import { validateCreatePackage } from '@/lib/package-validation'
 import {
-  KEY_WARNING, NETWORK_ERROR, createPackageError, parseThemes, type ThemeOption,
+  KEY_WARNING, NETWORK_ERROR, createPackageError, parseCreatedPackage, parseThemes, type ThemeOption,
 } from '@/lib/admin-package-ui'
 
 interface Props {
-  onCreated: () => void
+  /** The new package and its first draft, or null if the response did not carry them. */
+  onCreated: (created: { packageId: string; versionId: string } | null) => void
   onCancel: () => void
 }
 
@@ -57,7 +58,7 @@ export function NewPackageForm({ onCreated, onCancel }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(v.value.theme_id ? v.value : { key: v.value.key, occasion: v.value.occasion, title: v.value.title }),
       })
-      if (res.ok) { onCreated(); return }
+      if (res.ok) { onCreated(parseCreatedPackage(await res.json().catch(() => null))); return }
       setError(createPackageError(res.status, await res.json().catch(() => null)))
     } catch {
       setError(NETWORK_ERROR)

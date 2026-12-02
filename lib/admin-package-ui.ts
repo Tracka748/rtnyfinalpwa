@@ -113,3 +113,20 @@ export function startDraftError(status: number, body: unknown): string {
   if (status === 404) return 'Package not found.'
   return GENERIC
 }
+
+/** POST /api/v1/admin/packages -> { package_id, version_id, revision } (201). Null if either id is missing. */
+export function parseCreatedPackage(json: unknown): { packageId: string; versionId: string } | null {
+  if (!isObject(json) || json.success !== true || !isObject(json.data)) return null
+  const { package_id, version_id } = json.data
+  return typeof package_id === 'string' && typeof version_id === 'string' ? { packageId: package_id, versionId: version_id } : null
+}
+
+/** POST /api/v1/admin/packages/<id>/versions -> { version_id } (201). */
+export function parseStartedDraft(json: unknown): string | null {
+  if (!isObject(json) || json.success !== true || !isObject(json.data)) return null
+  return typeof json.data.version_id === 'string' ? json.data.version_id : null
+}
+
+/** Where the draft editor lives. */
+export const editorPath = (packageId: string, versionId: string): string =>
+  `/admin/packages/${encodeURIComponent(packageId)}/versions/${encodeURIComponent(versionId)}`

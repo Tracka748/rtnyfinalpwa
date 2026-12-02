@@ -1,0 +1,275 @@
+// vitest here is node-only with no JSX transform, so the editor page and its components are checked by scanning
+// source, and the pure helpers in doc.ts are tested directly.
+import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import { formFromVersion } from '@/lib/admin-package-editor'
+import {
+  EDITOR_EXPLAINER, actionLabel, fieldText, parsePackageHead, parseRouting, parseVersionDoc, statusLabel, unsavedFields,
+} from './doc'
+
+const root = process.cwd()
+const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf8')
+const DIR = 'components/admin/package-editor'
+const PAGE = 'app/admin/packages/[id]/versions/[versionId]/page.tsx'
+
+const componentFiles = fs.readdirSync(path.join(root, DIR)).filter(f => f.endsWith('.tsx')).map(f => `${DIR}/${f}`)
+const codeFiles = [PAGE, ...componentFiles, `${DIR}/doc.ts`, `${DIR}/fields.ts`, 'lib/admin-package-editor.ts']
+const page = read(PAGE)
+const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+describe('no components in any request', () => {
+  it('the page sends a PUT only to the draft route, with the body built by the editor logic', () => {
+    expect(page).toContain("const plan = planFromState(cur)")
+    expect(page).toContain('JSON.stringify(plan.body)')
+    expect(page.match(/method: 'PUT'/g)).toHaveLength(1)
+    expect(page).toMatch(/fetch\(`\$\{base\}\/draft`, \{ method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify\(plan\.body\) \}\)/)
+  })
+
+  it('every JSON.stringify in the page is one of three known bodies', () => {
+    const bodies = [...page.matchAll(/JSON\.stringify\(([^)]*(?:\([^)]*\))?[^)]*)\)/g)].map(m => m[1].trim())
+    expect(bodies.sort()).toEqual(['patch', 'plan.body', '{ expected_revision: cur.revision }'].sort())
+  })
+
+  it('the word "components" is only ever used for reading and display, never as a request key', () => {
+    for (const f of codeFiles) {
+      const code = stripComments(read(f))
+      expect(code, f).not.toMatch(/['"`]components['"`]\s*[:,)]/)
+    }
+    // No file except the page and ComponentsSummary.tsx has a `components:` key at all (the page hands the list over as a
+    // JSX prop, `components={...}`, which is not a key). doc.ts only reads responses: see the next test.
+    const KEYED = new Set([PAGE, `${DIR}/ComponentsSummary.tsx`, `${DIR}/doc.ts`])
+    for (const f of codeFiles.filter(f => !KEYED.has(f))) {
+      expect(stripComments(read(f)), f).not.toMatch(/\bcomponents\s*:/)
+    }
+    expect(stripComments(page)).not.toMatch(/\bcomponents\s*:/)
+    // Only the summary and the page's read-only hand-off mention them.
+    const mentions = codeFiles.filter(f => /components/i.test(stripComments(read(f)).replace(/@\/components\//g, '').replace(/components\/admin/g, '')))
+    expect(mentions.sort()).toEqual([PAGE, `${DIR}/ComponentsSummary.tsx`, `${DIR}/doc.ts`].sort())
+  })
+
+  it('ComponentsSummary.tsx only declares and destructures its read-only prop, and sends nothing', () => {
+    const code = stripComments(read(`${DIR}/ComponentsSummary.tsx`))
+    // The one allowed use of the word as a key: the prop type, written exactly like this.
+    expect(code).toContain('({ components }: { components: ComponentView[] })')
+    const rest = code.replace('({ components }: { components: ComponentView[] })', '')
+    expect(rest).not.toMatch(/\bcomponents\s*:/)
+    expect(rest).not.toMatch(/\bfetch\s*\(|JSON\.stringify|method\s*:\s*['"](?:PUT|POST|PATCH|DELETE)['"]/)
+  })
+
+  it('doc.ts only reads responses: no fetch, no JSON.stringify, no method', () => {
+    const code = stripComments(read(`${DIR}/doc.ts`))
+    expect(code).not.toMatch(/\bfetch\s*\(|JSON\.stringify|method\s*:/)
+  })
+
+  it('the editor logic module never mentions components in code', () => {
+    expect(stripComments(read('lib/admin-package-editor.ts'))).not.toMatch(/component/i)
+  })
+
+  it('fetches only the known routes', () => {
+    const urls = [...page.matchAll(/fetch\(\s*([`'][^,)]*[`'])/g)].map(m => m[1])
+    expect(urls.sort()).toEqual([
+      '`${base}/${kind}`',
+      '`${base}/draft`',
+      '`/api/v1/admin/packages/${pkgId}/routing`',
+      '`/api/v1/admin/packages/${pkgId}/routing`',
+      '`/api/v1/admin/packages/${pkgId}/versions/${versionId}`',
+      '`/api/v1/admin/packages/${pkgId}`',
+    ].sort())
+  })
+})
+
+describe('save, conflict and submit behaviour', () => {
+  it('on a 409 it refetches, merges with mergeConflict, and applies the merge only when there are no clashes', () => {
+    expect(page).toContain('mergeConflict(cur.base, cur.form, theirsForm)')
+    expect(page).toContain('formFromVersion(fresh.version)')
+    expect(page).toContain('res.status === 409) await handleConflict()')
+    expect(page).toContain('Updated with changes made elsewhere. Your edits were kept.')
+    expect(page).toMatch(/m\.clashes\.length === 0\) \{\s*send\(\{ type: 'resolve', merged: m\.merged \}\)/)
+    expect(page).toContain('<ConflictPanel')
+    expect(page).toContain('pickField(conflict.merged, conflict.theirs, k)')
+  })
+
+  it('keeps the typed text when the draft stops being editable', () => {
+    expect(page).toContain('if (!fresh.editable)')
+    expect(page).toContain("send({ type: 'resolve', merged: m.merged })")
+    expect(page).toContain('unsavedFields(s.base, s.form)')
+    expect(page).toContain('<UnsavedNotice')
+  })
+
+  it('refetches the version after submit and withdraw', () => {
+    expect(page).toMatch(/const fresh = await fetchDoc\(pkgId, versionId\)\s*if \(!\('error' in fresh\)\) applyFresh\(fresh\)/)
+  })
+
+  it('submit is gated by canSubmit and shows the reason; Save now dispatches the save', () => {
+    expect(page).toContain('canSubmit(cur).ok')
+    expect(page).toContain('const submit = canSubmit(s)')
+    const wf = read(`${DIR}/WorkflowActions.tsx`)
+    expect(wf).toContain('canSubmit.reason')
+    expect(wf).toContain('disabled={!canSubmit.ok || busy !== null}')
+    expect(read(`${DIR}/SaveStatus.tsx`)).toContain('Save now')
+    expect(page).toContain('onSaveNow={() => void save()}')
+  })
+
+  it('autosaves only through shouldAutosave and warns before leaving with unsaved text', () => {
+    expect(page).toContain('shouldAutosave(sRef.current, Date.now())')
+    expect(page).toContain('beforeunload')
+  })
+
+  it('reads the state through a ref so the plan it sends is the one recorded as in flight', () => {
+    expect(page).toContain('sRef.current = saveReducer(sRef.current, e)')
+  })
+
+  it('shows the explainer and the save indicator as polite live regions', () => {
+    expect(read(`${DIR}/EditorHeader.tsx`)).toContain('EDITOR_EXPLAINER')
+    expect(EDITOR_EXPLAINER).toContain('does not change the live page')
+    expect(EDITOR_EXPLAINER).toContain('keep the snapshot they were made with')
+    expect(read(`${DIR}/SaveStatus.tsx`)).toContain('aria-live="polite"')
+  })
+})
+
+describe('readability and layout', () => {
+  it('uses no toasts', () => {
+    for (const f of codeFiles) expect(read(f), f).not.toMatch(/sonner|toast\(/)
+  })
+
+  it('has no text under 14px, no table, and nothing that scrolls or refuses to wrap sideways', () => {
+    for (const f of codeFiles) {
+      const src = read(f)
+      expect(src, f).not.toMatch(/\btext-xs\b|text-\[(?:[0-9]|1[0-3])px\]/)
+      expect(src, f).not.toMatch(/<table\b|overflow-x-auto|overflow-x-scroll|whitespace-nowrap/)
+    }
+  })
+
+  it('every button, input, select and textarea uses the shared control classes', () => {
+    for (const f of [PAGE, ...componentFiles]) {
+      const src = read(f)
+      const buttons = (src.match(/<button\b/g) ?? []).length
+      const styledButtons = (src.match(/<button\s+type="(?:button|submit)"\s+className=\{(?:BTN|BTN_PRIMARY|BTN_OUTLINE)\}/g) ?? []).length
+      expect(styledButtons, `${f} buttons`).toBe(buttons)
+
+      const fields = (src.match(/<(?:input|select|textarea)\b/g) ?? []).length
+      const styledFields = (src.match(/className=\{(?:FIELD|AREA|RADIO)\}/g) ?? []).length
+      expect(styledFields, `${f} fields`).toBe(fields)
+    }
+  })
+
+  it('the shared classes are built from TAP, FOCUS_RING and the 16px body token', () => {
+    const fields = read(`${DIR}/fields.ts`)
+    expect(fields).toContain("from '@/components/admin/requests/ui'")
+    for (const name of ['FIELD', 'AREA', 'RADIO', 'BTN']) {
+      const line = fields.split('\n').find(l => l.startsWith(`export const ${name} =`)) ?? ''
+      expect(line, name).toContain('${FOCUS_RING}')
+    }
+    expect(fields.split('\n').find(l => l.startsWith('export const FIELD ='))).toMatch(/\$\{TAP\}.*\$\{BODY\}/)
+    expect(fields.split('\n').find(l => l.startsWith('export const BTN ='))).toContain('${TAP}')
+  })
+
+  it('links are styled as buttons', () => {
+    for (const f of [PAGE, ...componentFiles, 'app/admin/packages/page.tsx']) {
+      const src = read(f)
+      const links = (src.match(/<Link\b/g) ?? []).length
+      const styled = (src.match(/<Link[\s\S]*?className=\{[^}]*\$\{?BTN/g) ?? []).length
+      expect(styled, f).toBe(links)
+    }
+  })
+
+  it('long text wraps instead of widening the page', () => {
+    expect(read(`${DIR}/EditorHeader.tsx`)).toContain('break-all') // the key
+    expect(read(`${DIR}/ConflictPanel.tsx`)).toContain('break-words')
+    expect(read(`${DIR}/UnsavedNotice.tsx`)).toContain('whitespace-pre-wrap break-words')
+  })
+})
+
+describe('list page links, navigation and shell', () => {
+  const list = read('app/admin/packages/page.tsx')
+
+  it('links each package with an open version to its editor, and goes there after starting a draft or creating a package', () => {
+    expect(list).toContain('href={editorPath(p.id, p.open_version.id)}')
+    expect(list).toContain('router.push(editorPath(p.id, versionId))')
+    expect(list).toContain('router.push(editorPath(created.packageId, created.versionId))')
+    expect(list).not.toContain('in a later update')
+  })
+
+  it('titles the editor page and lists it in the guard snapshot', () => {
+    expect(read('components/admin/AdminShell.tsx')).toContain("pathname.startsWith('/admin/packages/') ? 'Package'")
+    const before = JSON.parse(read('lib/test-support/admin-guards-before.json'))
+    expect(before.pages['/admin/packages/[id]/versions/[versionId]']).toBe('admin-layout')
+  })
+})
+
+describe('doc helpers', () => {
+  it('reads the version document and rejects other shapes', () => {
+    const body = {
+      success: true,
+      data: {
+        version: { id: 'v', package_id: 'p', version_number: 2, status: 'draft', revision: 4, title: 'T', review_note: 'Fix it' },
+        editable: true,
+        components: [{
+          id: 'c', slot_label: 'Cake', requirement: 'required', quantity: 2, notes: null,
+          options: [{ id: 'o', is_default: true, catalog_item: { name: 'Vanilla' }, service: { title: 'Bakery' } }, { nope: 1 }],
+        }, 7],
+        events: [{ id: 'e', action: 'needs_changes', from_status: 'in_review', to_status: 'needs_changes', note: 'n', created_at: '2026-01-01T00:00:00Z' }, {}],
+      },
+    }
+    const doc = parseVersionDoc(body)
+    expect(doc?.head).toEqual({ id: 'v', package_id: 'p', version_number: 2, status: 'draft', revision: 4, title: 'T', review_note: 'Fix it' })
+    expect(doc?.editable).toBe(true)
+    expect(doc?.components).toEqual([{
+      id: 'c', slot_label: 'Cake', requirement: 'required', quantity: 2, notes: null,
+      options: [{ id: 'o', name: 'Vanilla', service: 'Bakery', is_default: true }],
+    }])
+    expect(doc?.events).toHaveLength(1)
+
+    expect(parseVersionDoc(null)).toBeNull()
+    expect(parseVersionDoc({ success: false })).toBeNull()
+    expect(parseVersionDoc({ success: true, data: { version: { id: 'v', package_id: 'p', status: 'draft', revision: 0 }, editable: true } })).toBeNull()
+    expect(parseVersionDoc({ success: true, data: { version: body.data.version } })).toBeNull() // no editable flag
+  })
+
+  it('reads the package head and the routing data', () => {
+    expect(parsePackageHead({ success: true, data: { package: { key: 'zz_demo', occasion: 'Birthday', theme_name: null, extra: 1 } } }))
+      .toEqual({ key: 'zz_demo', occasion: 'Birthday', theme_name: null })
+    expect(parsePackageHead({ success: true, data: {} })).toBeNull()
+
+    const r = parseRouting({
+      success: true,
+      data: {
+        category_id: 'c1', curator_id: null,
+        current_category: { id: 'c1', key: 'old', label: 'Old', active: false }, current_curator: null,
+        categories: [{ id: 'c2', key: 'b', label: 'B' }, { key: 'no id' }], coordinators: [{ id: 'u', name: '' }],
+      },
+    })
+    expect(r?.current_category).toEqual({ id: 'c1', key: 'old', label: 'Old', active: false })
+    expect(r?.categories).toEqual([{ id: 'c2', key: 'b', label: 'B' }])
+    expect(r?.coordinators).toEqual([{ id: 'u', name: 'Staff member' }])
+    expect(parseRouting({ success: false })).toBeNull()
+  })
+
+  it('describes fields as text, including pricing', () => {
+    const f = formFromVersion({
+      title: 'T', subtitle: '', pricing_terms: { mode: 'structured', base_price: 100, included_guests: 10, deposit_amount: 20, notes: ['N'] },
+    })
+    expect(fieldText(f, 'title')).toBe('T')
+    expect(fieldText(f, 'subtitle')).toBe('(empty)')
+    expect(fieldText(f, 'pricing_terms')).toBe('Base price: 100\nIncluded guests: 10\nDeposit: 20\nNote: N')
+    expect(fieldText({ ...f, pricing: { ...f.pricing, mode: 'none' } }, 'pricing_terms')).toBe('(no pricing)')
+  })
+
+  it('lists only the fields whose text differs from the saved base', () => {
+    const base = formFromVersion({ title: 'T', subtitle: 'S' })
+    expect(unsavedFields(base, base)).toEqual([])
+    const typed = { ...base, title: ' T ', subtitle: 'S2', description: 'new' }
+    expect(unsavedFields(base, typed)).toEqual([
+      { key: 'subtitle', label: 'Subtitle', text: 'S2' },
+      { key: 'description', label: 'Description', text: 'new' },
+    ])
+  })
+
+  it('labels statuses and actions', () => {
+    expect(statusLabel('needs_changes')).toBe('Changes requested')
+    expect(statusLabel('weird')).toBe('Unknown status')
+    expect(actionLabel('needs_changes')).toBe('Needs changes')
+    expect(actionLabel('')).toBe('Event')
+  })
+})
