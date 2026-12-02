@@ -5,7 +5,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { formFromVersion } from '@/lib/admin-package-editor'
 import {
-  EDITOR_EXPLAINER, actionLabel, fieldText, parsePackageHead, parseRouting, parseVersionDoc, statusLabel, unsavedFields,
+  EDITOR_EXPLAINER, actionLabel, fieldText, liveVersionInfo, parsePackageHead, parseRouting, parseVersionDoc, statusLabel,
+  unsavedFields,
 } from './doc'
 
 const root = process.cwd()
@@ -14,7 +15,7 @@ const DIR = 'components/admin/package-editor'
 const PAGE = 'app/admin/packages/[id]/versions/[versionId]/page.tsx'
 
 const componentFiles = fs.readdirSync(path.join(root, DIR)).filter(f => f.endsWith('.tsx')).map(f => `${DIR}/${f}`)
-const codeFiles = [PAGE, ...componentFiles, `${DIR}/doc.ts`, `${DIR}/fields.ts`, 'lib/admin-package-editor.ts']
+const codeFiles = [PAGE, ...componentFiles, `${DIR}/doc.ts`, `${DIR}/fields.ts`, 'lib/admin-package-editor.ts', 'lib/admin-package-review.ts']
 const page = read(PAGE)
 const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
 
@@ -26,9 +27,9 @@ describe('no components in any request', () => {
     expect(page).toMatch(/fetch\(`\$\{base\}\/draft`, \{ method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify\(plan\.body\) \}\)/)
   })
 
-  it('every JSON.stringify in the page is one of three known bodies', () => {
+  it('every JSON.stringify in the page is one of four known bodies', () => {
     const bodies = [...page.matchAll(/JSON\.stringify\(([^)]*(?:\([^)]*\))?[^)]*)\)/g)].map(m => m[1].trim())
-    expect(bodies.sort()).toEqual(['patch', 'plan.body', '{ expected_revision: cur.revision }'].sort())
+    expect(bodies.sort()).toEqual(['built.body', 'patch', 'plan.body', '{ expected_revision: cur.revision }'].sort())
   })
 
   it('the word "components" is only ever used for reading and display, never as a request key', () => {
@@ -70,6 +71,7 @@ describe('no components in any request', () => {
     const urls = [...page.matchAll(/fetch\(\s*([`'][^,)]*[`'])/g)].map(m => m[1])
     expect(urls.sort()).toEqual([
       '`${base}/${kind}`',
+      '`${base}/${path}`', // approve or request-changes, from reviewPath(kind)
       '`${base}/draft`',
       '`/api/v1/admin/packages/${pkgId}/routing`',
       '`/api/v1/admin/packages/${pkgId}/routing`',
@@ -128,6 +130,63 @@ describe('save, conflict and submit behaviour', () => {
   })
 })
 
+describe('admin review (Approve and Request changes)', () => {
+  const actions = read(`${DIR}/ReviewActions.tsx`)
+  const sheet = read(`${DIR}/ReviewSheet.tsx`)
+  const lib = read('lib/admin-package-review.ts')
+
+  it('the review buttons only open the confirm sheet: neither file can send anything', () => {
+    for (const [name, src] of [['ReviewActions', actions], ['ReviewSheet', sheet]] as const) {
+      const code = stripComments(src)
+      expect(code, name).not.toMatch(/\bfetch\s*\(|JSON\.stringify|method\s*:/)
+    }
+    expect(actions).toContain("onClick={() => openSheet('approve')}")
+    expect(actions).toContain("onClick={() => openSheet('request_changes')}")
+    expect(actions).toContain('<ReviewSheet')
+  })
+
+  it('the page sends a review only from the sheet handler, after buildReviewBody, to the two review routes', () => {
+    expect(page).toContain('const built = buildReviewBody(kind, doc.head.revision, note)')
+    expect(page.indexOf('buildReviewBody(kind')).toBeLessThan(page.indexOf('const res = await fetch(`${base}/${path}`'))
+    expect(page).toContain('const path = reviewPath(kind)')
+    expect(page).toContain('onReview={review}')
+    expect(lib).toContain("kind === 'approve' ? 'approve' : 'request-changes'")
+  })
+
+  it('shows the buttons only for a version in review', () => {
+    expect(page).toContain('{isReviewable(status) && <ReviewActions')
+  })
+
+  it('request-changes needs a note: the sheet checks it and disables the button, and the body builder refuses an empty one', () => {
+    expect(sheet).toContain('checkReviewNote(note, required)')
+    expect(sheet).toContain('canSubmitReview(kind, note, busy, live)')
+    expect(sheet).toContain('disabled={!canSubmit}')
+    expect(lib).toContain("checkReviewNote(rawNote, kind === 'request_changes')")
+    expect(lib).toContain("noteTag: 'required'")
+  })
+
+  it('approve refetches the package when the sheet opens, and falls back to wording that is always true', () => {
+    expect(actions).toContain("if (kind !== 'approve') return")
+    expect(actions).toContain('loadLive()')
+    expect(page).toContain('const fresh = await fetchHead(pkgId)')
+    expect(page).toContain('liveVersionInfo(fresh)')
+    expect(actions).toContain("setLive({ state: 'unknown' })")
+    expect(lib).toContain('It replaces the current live version, if there is one.')
+  })
+
+  it('a stale or missing version closes the sheet and refetches; other errors stay in the sheet', () => {
+    expect(page).toContain('res.ok || shouldCloseReview(res.status)')
+    expect(page).toContain('close: true')
+    expect(page).toContain('close: false')
+    expect(actions).toContain('if (result.ok || result.close) setOpen(null)')
+    expect(sheet).toContain('if (!result.ok && !result.close) setMessage(result.message)')
+  })
+
+  it('the result message is shown at page level, so it survives the section unmounting after approval', () => {
+    expect(page).toContain('{reviewMsg && <p')
+  })
+})
+
 describe('readability and layout', () => {
   it('uses no toasts', () => {
     for (const f of codeFiles) expect(read(f), f).not.toMatch(/sonner|toast\(/)
@@ -145,7 +204,8 @@ describe('readability and layout', () => {
     for (const f of [PAGE, ...componentFiles]) {
       const src = read(f)
       const buttons = (src.match(/<button\b/g) ?? []).length
-      const styledButtons = (src.match(/<button\s+type="(?:button|submit)"\s+className=\{(?:BTN|BTN_PRIMARY|BTN_OUTLINE)\}/g) ?? []).length
+      // className={BTN_x} or a template that starts with ${BTN_x} (to add a layout class such as sm:flex-1).
+      const styledButtons = (src.match(/<button\s+type="(?:button|submit)"\s+className=\{(?:BTN|BTN_PRIMARY|BTN_OUTLINE|`\$\{BTN(?:_PRIMARY|_OUTLINE)?\}[^`]*`)\}/g) ?? []).length
       expect(styledButtons, `${f} buttons`).toBe(buttons)
 
       const fields = (src.match(/<(?:input|select|textarea)\b/g) ?? []).length
@@ -229,7 +289,7 @@ describe('doc helpers', () => {
 
   it('reads the package head and the routing data', () => {
     expect(parsePackageHead({ success: true, data: { package: { key: 'zz_demo', occasion: 'Birthday', theme_name: null, extra: 1 } } }))
-      .toEqual({ key: 'zz_demo', occasion: 'Birthday', theme_name: null })
+      .toEqual({ key: 'zz_demo', occasion: 'Birthday', theme_name: null, live_version_id: null, live_version_number: null })
     expect(parsePackageHead({ success: true, data: {} })).toBeNull()
 
     const r = parseRouting({
@@ -244,6 +304,24 @@ describe('doc helpers', () => {
     expect(r?.categories).toEqual([{ id: 'c2', key: 'b', label: 'B' }])
     expect(r?.coordinators).toEqual([{ id: 'u', name: 'Staff member' }])
     expect(parseRouting({ success: false })).toBeNull()
+  })
+
+  it('reads the live version number from the versions list, and says "unknown" rather than guessing', () => {
+    const pkg = { key: 'k', occasion: 'o', theme_name: null, live_version_id: 'v2' }
+    const versions = [{ id: 'v3', version_number: 3, status: 'draft' }, { id: 'v2', version_number: 2, status: 'approved' }, 'junk']
+    const head = parsePackageHead({ success: true, data: { package: pkg, versions } })
+    expect(head).toMatchObject({ live_version_id: 'v2', live_version_number: 2 })
+    expect(liveVersionInfo(head!)).toEqual({ ok: true, number: 2 })
+
+    // Nothing live: the first version would be the first live one.
+    const none = parsePackageHead({ success: true, data: { package: { ...pkg, live_version_id: null }, versions } })
+    expect(liveVersionInfo(none!)).toEqual({ ok: true, number: null })
+
+    // Something is live but the list does not contain it (or has no list): do not claim "first live version".
+    const missing = parsePackageHead({ success: true, data: { package: pkg, versions: [{ id: 'other', version_number: 1 }] } })
+    expect(missing?.live_version_number).toBeNull()
+    expect(liveVersionInfo(missing!)).toEqual({ ok: false })
+    expect(liveVersionInfo(parsePackageHead({ success: true, data: { package: pkg } })!)).toEqual({ ok: false })
   })
 
   it('describes fields as text, including pricing', () => {

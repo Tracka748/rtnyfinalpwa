@@ -16,12 +16,15 @@ import { PricingSection } from '@/components/admin/package-editor/PricingSection
 import { ReviewNote } from '@/components/admin/package-editor/ReviewNote'
 import { RoutingSection } from '@/components/admin/package-editor/RoutingSection'
 import { SaveStatus } from '@/components/admin/package-editor/SaveStatus'
+import { ReviewActions } from '@/components/admin/package-editor/ReviewActions'
+import type { ReviewResult } from '@/components/admin/package-editor/ReviewSheet'
 import { UnsavedNotice } from '@/components/admin/package-editor/UnsavedNotice'
 import { WorkflowActions } from '@/components/admin/package-editor/WorkflowActions'
 import {
-  parsePackageHead, parseRouting, parseVersionDoc, unsavedFields,
+  liveVersionInfo, parsePackageHead, parseRouting, parseVersionDoc, unsavedFields,
   type PackageHead, type RoutingData, type VersionDoc,
 } from '@/components/admin/package-editor/doc'
+import { buildReviewBody, isReviewable, reviewError, reviewPath, shouldCloseReview, type ReviewKind } from '@/lib/admin-package-review'
 import { BTN_OUTLINE, CARD, ERR, heldMessage } from '@/components/admin/package-editor/fields'
 import { BODY } from '@/components/admin/requests/ui'
 
@@ -95,21 +98,22 @@ export default function PackageEditorPage() {
       </div>
     )
   }
-  return <Editor pkgId={pkgId} versionId={versionId} initialDoc={load.doc} head={load.head} initialRouting={load.routing} />
+  return <Editor pkgId={pkgId} versionId={versionId} initialDoc={load.doc} initialHead={load.head} initialRouting={load.routing} />
 }
 
 interface EditorProps {
   pkgId: string
   versionId: string
   initialDoc: VersionDoc
-  head: PackageHead | null
+  initialHead: PackageHead | null
   initialRouting: RoutingData | null
 }
 
 type ConflictView = { merged: FormState; theirs: FormState; clashes: FieldKey[] }
 
-function Editor({ pkgId, versionId, initialDoc, head, initialRouting }: EditorProps) {
+function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: EditorProps) {
   const [doc, setDoc] = useState(initialDoc)
+  const [head, setHead] = useState(initialHead)
   const [routing, setRouting] = useState(initialRouting)
   const [s, setS] = useState<EditorState>(() =>
     initialEditorState(formFromVersion(initialDoc.version), initialDoc.head.revision))
@@ -248,6 +252,48 @@ function Editor({ pkgId, versionId, initialDoc, head, initialRouting }: EditorPr
     setBusy(null)
   }
 
+  // ---- admin review (Approve and Request changes). Only reachable through the confirm sheet. ----
+  const [reviewMsg, setReviewMsg] = useState<{ text: string; error: boolean } | null>(null)
+
+  // Reads the package again when the Approve sheet opens, so "It replaces version N" is current.
+  async function loadLive(): Promise<{ ok: true; number: number | null } | { ok: false }> {
+    const fresh = await fetchHead(pkgId)
+    if (!fresh) return { ok: false }
+    setHead(fresh)
+    return liveVersionInfo(fresh)
+  }
+
+  async function review(kind: ReviewKind, note: string): Promise<ReviewResult> {
+    const built = buildReviewBody(kind, doc.head.revision, note)
+    if (!built.ok) return { ok: false, message: built.error, close: false }
+    const path = reviewPath(kind)
+    setReviewMsg(null)
+    try {
+      const res = await fetch(`${base}/${path}`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(built.body) })
+      const json: unknown = await res.json().catch(() => null)
+      if (res.ok || shouldCloseReview(res.status)) {
+        // Either it worked, or the version is not what this page showed: refetch so status, editable, note and history are fresh.
+        const fresh = await fetchDoc(pkgId, versionId)
+        if (!('error' in fresh)) applyFresh(fresh)
+        if (res.ok) {
+          setReviewMsg({
+            text: 'error' in fresh
+              ? 'Done, but the page could not refresh. Reload it to see the new status.'
+              : kind === 'approve' ? 'Approved and published.' : 'Sent back for changes.',
+            error: 'error' in fresh,
+          })
+          return { ok: true }
+        }
+        const message = reviewError(res.status, json)
+        setReviewMsg({ text: message, error: true })
+        return { ok: false, message, close: true }
+      }
+      return { ok: false, message: reviewError(res.status, json), close: false }
+    } catch {
+      return { ok: false, message: reviewError(null, null), close: false }
+    }
+  }
+
   async function saveRouting(patch: { category_id?: string | null; curator_id?: string | null }): Promise<string | null> {
     try {
       const res = await fetch(`/api/v1/admin/packages/${pkgId}/routing`, { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify(patch) })
@@ -317,6 +363,12 @@ function Editor({ pkgId, versionId, initialDoc, head, initialRouting }: EditorPr
         status={status} editable={editable} canSubmit={submit} busy={busy} message={actionMsg}
         onSubmit={() => void transition('submit')} onWithdraw={() => void transition('withdraw')}
       />
+
+      <div aria-live="polite">
+        {reviewMsg && <p className={reviewMsg.error ? ERR : `${BODY} break-words text-[#59FFA0]`}>{reviewMsg.text}</p>}
+      </div>
+
+      {isReviewable(status) && <ReviewActions loadLive={loadLive} onReview={review} />}
 
       <ReviewNote status={status} reviewNote={doc.head.review_note} events={doc.events} />
     </div>

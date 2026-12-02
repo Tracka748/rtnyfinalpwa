@@ -39,7 +39,10 @@ export function WorkflowActions({ status, editable, canSubmit, busy, message, on
 
       {status === 'in_review' && (
         <div className="space-y-2">
-          <p className={HINT}>This version is waiting for an admin to review it. You can take it back to keep editing.</p>
+          <p className={HINT}>
+            This version is in review. An admin can approve it or send it back in the Admin review section below.
+            You can also withdraw it to keep editing.
+          </p>
           <button type="button" className={BTN_OUTLINE} disabled={busy !== null} onClick={onWithdraw}>
             {busy === 'withdraw' ? 'Withdrawing…' : 'Withdraw from review'}
           </button>

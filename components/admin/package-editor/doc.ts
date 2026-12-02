@@ -108,14 +108,40 @@ export function parseVersionDoc(json: unknown): VersionDoc | null {
   }
 }
 
-export interface PackageHead { key: string; occasion: string; theme_name: string | null }
+export interface PackageHead {
+  key: string
+  occasion: string
+  theme_name: string | null
+  /** The package's live version id, or null when nothing is live. */
+  live_version_id: string | null
+  /** version_number of the live version, found in the versions list. Null if nothing is live or it was not listed. */
+  live_version_number: number | null
+}
 
-/** GET /api/v1/admin/packages/<id> */
+/** GET /api/v1/admin/packages/<id> -> { package: { key, occasion, theme_name, live_version_id, ... }, versions: [{ id, version_number, ... }] } */
 export function parsePackageHead(json: unknown): PackageHead | null {
   if (!isObj(json) || json.success !== true || !isObj(json.data) || !isObj(json.data.package)) return null
   const p = json.data.package
   if (typeof p.key !== 'string') return null
-  return { key: p.key, occasion: str(p.occasion), theme_name: strOrNull(p.theme_name) }
+  const liveId = strOrNull(p.live_version_id)
+  const versions = Array.isArray(json.data.versions) ? json.data.versions : []
+  const live = liveId ? versions.find(v => isObj(v) && v.id === liveId) : undefined
+  return {
+    key: p.key,
+    occasion: str(p.occasion),
+    theme_name: strOrNull(p.theme_name),
+    live_version_id: liveId,
+    live_version_number: isObj(live) && typeof live.version_number === 'number' ? live.version_number : null,
+  }
+}
+
+/**
+ * What the Approve sheet can say about the live version. If a version is live but its number could not be read
+ * (a malformed list), the answer is "unknown" rather than a wrong "first live version".
+ */
+export function liveVersionInfo(head: PackageHead): { ok: true; number: number | null } | { ok: false } {
+  if (head.live_version_id === null) return { ok: true, number: null }
+  return head.live_version_number === null ? { ok: false } : { ok: true, number: head.live_version_number }
 }
 
 export interface RoutingData {
