@@ -404,3 +404,40 @@ describe('saveError', () => {
     expect(saveError(502, { error: 'PGSECRET' })).not.toContain('PGSECRET')
   })
 })
+
+describe('adoptRevision', () => {
+  it('changes only the revision', () => {
+    const s = run(start(3), edit(withForm({ title: '', subtitle: 'New' }), 5))
+    const next = saveReducer(s, { type: 'adoptRevision', revision: 6 })
+    expect(next.revision).toBe(6)
+    const { revision: _a, ...restBefore } = s
+    const { revision: _b, ...restAfter } = next
+    expect(restAfter).toEqual(restBefore)
+    expect(next.held.map(h => h.field)).toEqual(['title']) // held fields survive
+    expect(next.status).toBe('dirty') // so does dirty
+  })
+
+  it('is ignored while this path is saving, and never lowers the revision', () => {
+    const saving = run(start(3), edit(withForm({ title: 'A' }), 1), { type: 'saveStart' })
+    expect(saveReducer(saving, { type: 'adoptRevision', revision: 9 })).toBe(saving)
+    const idle = start(5)
+    expect(saveReducer(idle, { type: 'adoptRevision', revision: 5 })).toBe(idle)
+    expect(saveReducer(idle, { type: 'adoptRevision', revision: 2 })).toBe(idle)
+  })
+
+  it('the next plan sends the adopted revision, and only the fields that changed', () => {
+    let s = run(start(3), edit(withForm({ subtitle: 'S2' }), 1))
+    s = saveReducer(s, { type: 'adoptRevision', revision: 7 })
+    const plan = planFromState(s)
+    expect(plan.kind === 'send' && plan.body).toEqual({ expected_revision: 7, meta: { subtitle: 'S2' } })
+  })
+
+  it('works in a conflict without leaving it, and the server revision still wins on resolve', () => {
+    const theirs = { form: withForm({ subtitle: 'Theirs' }), revision: 12 }
+    let s = run(start(3), { type: 'conflict', theirs })
+    s = saveReducer(s, { type: 'adoptRevision', revision: 10 })
+    expect(s.status).toBe('conflict')
+    s = saveReducer(s, { type: 'resolve', merged: theirs.form })
+    expect(s.revision).toBe(12)
+  })
+})

@@ -373,6 +373,43 @@ export function summarizeChanges(base: readonly ComponentForm[], current: readon
   }
 }
 
+// ---------------------------------------------------------------- comparing with the server
+
+/**
+ * The list as the server stores it, as one string: component ids and order, name, requirement, quantity and notes,
+ * and each option's id, item, vendor and default flag in order. Display-only fields and client keys are ignored,
+ * and so are spacing and number formatting.
+ */
+export function componentsKey(list: readonly ComponentForm[]): string {
+  return JSON.stringify(list.map(c => [
+    c.id, c.slot_label.trim(), c.requirement, canonNum(c.quantity), c.notes.trim(),
+    c.options.map(o => [o.id, o.catalog_item_id, o.service_id, o.is_default]),
+  ]))
+}
+
+export const sameComponents = (a: readonly ComponentForm[], b: readonly ComponentForm[]): boolean =>
+  componentsKey(a) === componentsKey(b)
+
+/**
+ * After any refetch caused by a 409 (on either save path), what the components editor must do.
+ * - 'unchanged': the server's list is exactly the base this editor started from, so a waiting (or just
+ *   refused) components save may go ahead with the refetched revision.
+ * - 'replace': the server's list changed, and either there is nothing unsaved here, or the server already holds
+ *   exactly the list shown here. Adopt the server's list as the new base; nothing is lost.
+ * - 'conflict': the server's list changed to something other than the list shown here, and there are unsaved
+ *   changes here: cancel any waiting components save and show the conflict choice. A list built on the old base
+ *   must never be sent: the array is authoritative and would delete what the other person added.
+ */
+export type RefetchAction = 'unchanged' | 'replace' | 'conflict'
+
+export function componentsAfterRefetch(
+  base: readonly ComponentForm[], current: readonly ComponentForm[], server: readonly ComponentForm[]
+): RefetchAction {
+  if (sameComponents(server, base)) return 'unchanged'
+  if (sameComponents(server, current)) return 'replace'
+  return sameComponents(current, base) ? 'replace' : 'conflict'
+}
+
 // ---------------------------------------------------------------- conflicts
 
 export const USE_THEIRS_NOTE =

@@ -4,7 +4,7 @@ import path from 'node:path'
 import {
   COMPONENTS_CONFLICT, COMPONENTS_GENERIC, EMPTY_CONFIRM, LIMITS, NO_VENDOR_MESSAGE,
   addComponent, addOption, blocksSave, buildComponentsBody, canAddComponent, canAddOption, changeOption, cloneComponents,
-  componentsAsText, componentsError, componentsFromResponse, findIssues, issuesFor, moveComponent, moveOption,
+  componentsAfterRefetch, componentsAsText, componentsError, componentsFromResponse, componentsKey, findIssues, sameComponents, issuesFor, moveComponent, moveOption,
   readinessMessages, rebaseMine, removeComponent, removeOption, setDefaultOption, summarizeChanges, takeTheirs,
   updateComponent, type ComponentForm, type OptionChoice,
 } from './admin-package-components'
@@ -356,5 +356,50 @@ describe('module boundaries', () => {
   })
   it('the only request body it builds has the two keys', () => {
     expect(src).toContain('const body: ComponentsBody = { expected_revision: revision, components }')
+  })
+})
+
+describe('comparing with the server', () => {
+  it('a list equals itself and its copy, and ignores spacing, number format and display fields', () => {
+    const b = base()
+    expect(sameComponents(b, cloneComponents(b))).toBe(true)
+    const cosmetic = updateComponent(b, U(10), { slot_label: ' Cake ', quantity: '02' })
+      .map(c => ({ ...c, key: `x-${c.key}`, options: c.options.map(o => ({ ...o, item_name: 'Renamed', service_status: 'inactive' })) }))
+    expect(sameComponents(b, cosmetic)).toBe(true)
+  })
+
+  it('differs on ids, order, values, options, vendors and defaults', () => {
+    const b = base()
+    const variants: ComponentForm[][] = [
+      moveComponent(b, U(11), 'up'),
+      updateComponent(b, U(10), { quantity: '3' }),
+      updateComponent(b, U(10), { notes: 'other' }),
+      updateComponent(b, U(11), { requirement: 'optional_off' }),
+      setDefaultOption(b, U(10), U(21)),
+      changeOption(b, U(10), U(20), choice({ service_id: SVC2 })),
+      removeOption(b, U(10), U(21)),
+      addComponent(b, 'n1'),
+      b.map(c => (c.id === U(11) ? { ...c, id: U(99) } : c)),
+    ]
+    for (const v of variants) expect(sameComponents(b, v)).toBe(false)
+    expect(componentsKey(b)).not.toBe(componentsKey(variants[0]))
+  })
+
+  it('after a refetch: unchanged, replace, or conflict', () => {
+    const b = base()
+    const edited = updateComponent(b, U(10), { quantity: '5' })
+    const serverChanged = removeComponent(b, U(11))
+    expect(componentsAfterRefetch(b, edited, cloneComponents(b))).toBe('unchanged')
+    expect(componentsAfterRefetch(b, b, serverChanged)).toBe('replace')
+    expect(componentsAfterRefetch(b, edited, serverChanged)).toBe('conflict')
+  })
+
+  it('replace, not conflict, when the server already holds exactly the list shown here', () => {
+    const b = base()
+    const edited = updateComponent(b, U(10), { quantity: '5' })
+    // Someone saved the same change (or our own save landed before the 409 was seen): the server equals the current list.
+    const serverSame = cloneComponents(edited).map(c => ({ ...c, key: `srv-${c.key}` }))
+    expect(sameComponents(serverSame, b)).toBe(false)
+    expect(componentsAfterRefetch(b, edited, serverSame)).toBe('replace')
   })
 })

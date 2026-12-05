@@ -42,11 +42,34 @@
       "Bash(mkdir -p \"app/api/v1/admin/ads/[id]\" \"app/api/v1/admin/ads/upload\")",
       "Bash(git mv *)",
       "Bash(node -e \"const r = require\\('radix-ui'\\); console.log\\(Object.keys\\(r\\).filter\\(k => /AlertDialog|Label|Checkbox/i.test\\(k\\)\\)\\)\")",
-      "Bash(echo \"exit: $?\")"
+      "Bash(echo \"exit: $?\")",
+      "Bash(kill -9 %1)",
+      "Bash(git status *)",
+      "Bash(grep -i \"picks-cards\" /tmp_tsc_out.txt)",
+      "Bash(grep -c \"error TS\" /tmp_tsc_out.txt)",
+      "Bash(npx next *)",
+      "Bash(grep -rl \"DATABASE_URL\\\\|postgres://\\\\|postgresql://\" .env*)",
+      "Bash(supabase projects *)",
+      "Bash(rm \"supabase/migrations\\\\$\\(date +%Y%m%d%H%M%S\\)_add_order_id_to_tickets.sql\" 2>&1; ls supabase/ 2>&1)",
+      "Bash(supabase migration *)",
+      "Bash(node -e \"console.log\\(require\\('./node_modules/radix-ui/package.json'\\).version\\)\")",
+      "Bash(echo \"REAL_EXIT:$?\")",
+      "Bash(node -e \"console.log\\(require.resolve\\('playwright'\\)\\)\")",
+      "Bash(npx --yes playwright --version)",
+      "Bash(lsof -ti:3000 -sTCP:LISTEN)",
+      "Bash(xargs -r kill)",
+      "Bash(timeout 60 bash -c 'until curl -sf http://localhost:3000 >/dev/null; do sleep 1; done')",
+      "Bash(timeout 90 bash -c 'until curl -sf http://localhost:3000/dev-preview-plan-crew-night >/dev/null; do sleep 2; done')",
+      "Bash(npm init *)",
+      "Bash(npm install *)",
+      "Bash(echo \"INSTALL_EXIT:$?\")",
+      "Bash(node verify-dialog.js)"
     ],
     "additionalDirectories": [
       "c:\\Users\\Stock\\rtnyfinalpwa\\app\\api\\v1\\ads",
-      "c:\\Users\\Stock\\rtnyfinalpwa\\app\\api\\admin\\ads"
+      "c:\\Users\\Stock\\rtnyfinalpwa\\app\\api\\admin\\ads",
+      "C:\\Users\\Stock\\rtnyfinalpwa\\supabase",
+      "\\tmp"
     ]
   }
 }

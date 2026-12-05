@@ -316,6 +316,7 @@ export type EditorEvent =
   | { type: 'saveFail'; message: string }
   | { type: 'conflict'; theirs: { form: FormState; revision: number } }
   | { type: 'resolve'; merged: FormState }
+  | { type: 'adoptRevision'; revision: number }
 
 export const AUTOSAVE_MS = 1500
 
@@ -372,6 +373,12 @@ export function saveReducer(s: EditorState, e: EditorEvent): EditorState {
         inFlight: null, message: null,
       })
     }
+    case 'adoptRevision':
+      // The other save path moved the revision on. Only the revision changes: form, base, held, status, inFlight,
+      // lastEditAt, message and theirs stay as they are. Ignored while this path's own save is in flight (the save
+      // queue makes that impossible; this is a guard), and the revision never moves backwards.
+      if (s.status === 'saving' || e.revision <= s.revision) return s
+      return { ...s, revision: e.revision }
   }
 }
 
