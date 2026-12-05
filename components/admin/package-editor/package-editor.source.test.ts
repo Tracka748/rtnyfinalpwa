@@ -45,7 +45,10 @@ describe('no components in any request', () => {
     }
     expect(stripComments(page)).not.toMatch(/\bcomponents\s*:/)
     // Only the summary and the page's read-only hand-off mention them.
-    const mentions = codeFiles.filter(f => /components/i.test(stripComments(read(f)).replace(/@\/components\//g, '').replace(/components\/admin/g, '')))
+    // Import paths are not request keys: '@/components/...' and the pure module '@/lib/admin-package-components' are ignored.
+    const mentions = codeFiles.filter(f => /components/i.test(
+      stripComments(read(f)).replace(/@\/components\//g, '').replace(/components\/admin/g, '').replace(/@\/lib\/admin-package-components/g, '')
+    ))
     expect(mentions.sort()).toEqual([PAGE, `${DIR}/ComponentsSummary.tsx`, `${DIR}/doc.ts`].sort())
   })
 
