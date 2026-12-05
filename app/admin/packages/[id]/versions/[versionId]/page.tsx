@@ -25,10 +25,19 @@ import {
   type PackageHead, type RoutingData, type VersionDoc,
 } from '@/components/admin/package-editor/doc'
 import { buildReviewBody, isReviewable, reviewError, reviewPath, shouldCloseReview, type ReviewKind } from '@/lib/admin-package-review'
+import {
+  adoptRevision, cancelSave, finishSave, initialQueue, isIdle, isPending, requestSave,
+  type Outcome, type SaveKind, type SaveQueue, type Start, type Step,
+} from '@/lib/admin-package-save-queue'
+import { componentsAfterRefetch, componentsFromResponse, type ComponentForm } from '@/lib/admin-package-components'
 import { BTN_OUTLINE, CARD, ERR, heldMessage } from '@/components/admin/package-editor/fields'
 import { BODY } from '@/components/admin/requests/ui'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
+// The two kinds of write the save queue orders. Named once so no request-looking literal appears in the page.
+const FIELDS_KIND: SaveKind = 'fields'
+const COMPONENTS_KIND: SaveKind = 'components'
+const WAITING_TEXT = 'Waiting for the other save…'
 const LOAD_FAILED = 'This draft could not be loaded.'
 
 async function fetchDoc(pkgId: string, versionId: string): Promise<VersionDoc | { error: string }> {
@@ -129,9 +138,45 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<'submit' | 'withdraw' | null>(null)
   const [actionMsg, setActionMsg] = useState<{ text: string; error: boolean } | null>(null)
+  const [recheck, setRecheck] = useState(false)
 
   const editable = doc.editable
   const base = `/api/v1/admin/packages/${pkgId}/versions/${versionId}`
+
+  // ---- the save queue: one write at a time, each starting with the revision the previous write returned ----
+  // Like sRef, the queue lives in a ref (read and changed synchronously) and in state (to re-render).
+  const qRef = useRef<SaveQueue>(initialQueue(initialDoc.head.revision))
+  const [queue, setQueue] = useState<SaveQueue>(qRef.current)
+  const runStartRef = useRef<(start: NonNullable<Start>) => void>(() => {})
+  const applyStep = useCallback((step: Step) => {
+    qRef.current = step.queue
+    setQueue(step.queue)
+    if (step.start) runStartRef.current(step.start)
+  }, [])
+  const report = useCallback((kind: SaveKind, outcome: Outcome) => applyStep(finishSave(qRef.current, kind, outcome)), [applyStep])
+
+  // ---- components: no editor yet (5d). The base and the working list both come from the server's raw list. ----
+  const compBaseRef = useRef<ComponentForm[]>(componentsFromResponse(initialDoc.rawComponents))
+  const compCurrentRef = useRef<ComponentForm[]>(compBaseRef.current)
+  const compTheirsRef = useRef<ComponentForm[] | null>(null)
+
+  // After any refetch: compare the server's list with the base. A list built on an old base is never sent:
+  // a waiting components write is cancelled unless the server's list is exactly the base.
+  const syncComponents = useCallback((fresh: VersionDoc) => {
+    const server = componentsFromResponse(fresh.rawComponents)
+    const action = componentsAfterRefetch(compBaseRef.current, compCurrentRef.current, server)
+    if (action === 'unchanged') return
+    const q = cancelSave(qRef.current, COMPONENTS_KIND)
+    qRef.current = q
+    setQueue(q)
+    if (action === 'replace') {
+      compBaseRef.current = server
+      compCurrentRef.current = server
+      compTheirsRef.current = null
+    } else {
+      compTheirsRef.current = server // 'conflict': 5d shows the choice (Use theirs by default)
+    }
+  }, [])
 
   // Replaces everything (form, base, revision) with the server's version. Only used when nothing is unsaved.
   const applyFresh = useCallback((fresh: VersionDoc) => {
@@ -139,13 +184,18 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
     const theirs = formFromVersion(fresh.version)
     send({ type: 'conflict', theirs: { form: theirs, revision: fresh.head.revision } })
     send({ type: 'resolve', merged: theirs })
-  }, [send])
+    syncComponents(fresh)
+    applyStep(adoptRevision(qRef.current, fresh.head.revision))
+  }, [send, syncComponents, applyStep])
 
-  // 409: someone else saved first. Refetch, merge, and never drop what was typed.
+  // 409 on either path: the queue is already paused (finishSave with 'conflict'). Refetch once, merge the fields,
+  // check the components against their base, then adopt the server's revision, which unpauses the queue.
   const handleConflict = useCallback(async () => {
+    setRecheck(false)
     const fresh = await fetchDoc(pkgId, versionId)
     if ('error' in fresh) {
-      send({ type: 'saveFail', message: 'Could not check for changes made elsewhere. Try again.' })
+      if (sRef.current.status === 'saving') send({ type: 'saveFail', message: 'Could not check for changes made elsewhere. Try again.' })
+      setRecheck(true) // the queue stays paused until a check succeeds
       return
     }
     setDoc(fresh)
@@ -167,25 +217,55 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
       setConflict({ merged: m.merged, theirs: theirsForm, clashes: m.clashes })
       setNotice(null)
     }
-  }, [pkgId, versionId, send])
+    syncComponents(fresh)
+    applyStep(adoptRevision(qRef.current, fresh.head.revision))
+  }, [pkgId, versionId, send, syncComponents, applyStep])
 
-  const save = useCallback(async () => {
+  // The fields write. It runs only when the queue starts it, with the queue's revision, and builds its plan
+  // only now, from the form as it is at this moment (edits made while it waited are included).
+  const runFieldsSave = useCallback(async (revision: number) => {
+    if (sRef.current.revision !== revision) send({ type: 'adoptRevision', revision })
     const cur = sRef.current
-    if (cur.status === 'saving' || cur.status === 'conflict') return
     const plan = planFromState(cur)
-    if (plan.kind !== 'send') return
+    if (plan.kind !== 'send' || cur.status === 'saving' || cur.status === 'conflict') {
+      report(FIELDS_KIND, { result: 'skipped' })
+      return
+    }
     send({ type: 'saveStart' })
     try {
       const res = await fetch(`${base}/draft`, { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify(plan.body) })
       const json: unknown = await res.json().catch(() => null)
       const data = (json as { data?: { revision?: unknown } } | null)?.data
-      if (res.ok && typeof data?.revision === 'number') send({ type: 'saveOk', revision: data.revision })
-      else if (res.status === 409) await handleConflict()
-      else send({ type: 'saveFail', message: saveError(res.status, json) })
+      if (res.ok && typeof data?.revision === 'number') {
+        send({ type: 'saveOk', revision: data.revision })
+        report(FIELDS_KIND, { result: 'ok', revision: data.revision })
+      } else if (res.status === 409) {
+        report(FIELDS_KIND, { result: 'conflict' })
+        await handleConflict()
+      } else {
+        send({ type: 'saveFail', message: saveError(res.status, json) })
+        report(FIELDS_KIND, { result: 'failed' })
+      }
     } catch {
       send({ type: 'saveFail', message: saveError(null, null) })
+      report(FIELDS_KIND, { result: 'failed' })
     }
-  }, [base, send, handleConflict])
+  }, [base, send, report, handleConflict])
+
+  // What the queue started. Components writes arrive in 5d; until then there is nothing to send for them.
+  runStartRef.current = (start: NonNullable<Start>) => {
+    if (start.kind === FIELDS_KIND) void runFieldsSave(start.revision)
+    else report(COMPONENTS_KIND, { result: 'skipped' })
+  }
+
+  // Asks the queue for a fields write. Only while there are unsaved, valid edits: status dirty, or error (Save now
+  // retrying a failed save). Never while saving or in conflict, and only when the plan has something to send.
+  // The reducer keeps its status until the queue starts the write.
+  const save = useCallback(() => {
+    const cur = sRef.current
+    if (!editable || (cur.status !== 'dirty' && cur.status !== 'error') || planFromState(cur).kind !== 'send') return
+    applyStep(requestSave(qRef.current, FIELDS_KIND))
+  }, [editable, applyStep])
 
   const saveRef = useRef(save)
   saveRef.current = save
@@ -227,7 +307,7 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   // ---- submit / withdraw (they do not bump the revision; refetch so status, editable and the note are fresh) ----
   async function transition(kind: 'submit' | 'withdraw') {
     const cur = sRef.current
-    if (busy || (kind === 'submit' && !canSubmit(cur).ok)) return
+    if (busy || !isIdle(qRef.current) || (kind === 'submit' && !canSubmit(cur).ok)) return
     setBusy(kind)
     setActionMsg(null)
     try {
@@ -264,6 +344,7 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   }
 
   async function review(kind: ReviewKind, note: string): Promise<ReviewResult> {
+    if (!isIdle(qRef.current)) return { ok: false, message: 'A save is still running. Try again in a moment.', close: false }
     const built = buildReviewBody(kind, doc.head.revision, note)
     if (!built.ok) return { ok: false, message: built.error, close: false }
     const path = reviewPath(kind)
@@ -308,8 +389,13 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
 
   const status = doc.head.status
   const locked = !editable || s.status === 'conflict'
-  const canSaveNow = editable && (s.status === 'dirty' || s.status === 'error') && planFromState(s).kind === 'send'
-  const submit = canSubmit(s)
+  const fieldsWaiting = s.status === 'dirty' && isPending(queue, FIELDS_KIND) && queue.running !== FIELDS_KIND
+  const canSaveNow = editable && (s.status === 'dirty' || s.status === 'error') && !isPending(queue, FIELDS_KIND) && planFromState(s).kind === 'send'
+  const queueIdle = isIdle(queue)
+  const submitCheck = canSubmit(s)
+  const submit = submitCheck.ok && !queueIdle
+    ? { ok: false, reason: 'A save is still running. Try again in a moment.' }
+    : submitCheck
   const pricingError = heldMessage(s.held, 'pricing_terms')
   const lostText = !editable ? unsavedFields(s.base, s.form) : []
 
@@ -332,9 +418,16 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
 
       {editable && (
         <SaveStatus
-          text={saveIndicatorText(s)} failed={s.status === 'error'} canSaveNow={canSaveNow} showSave={editable}
+          text={fieldsWaiting ? WAITING_TEXT : saveIndicatorText(s)} failed={s.status === 'error'} canSaveNow={canSaveNow} showSave={editable}
           onSaveNow={() => void save()}
         />
+      )}
+
+      {recheck && (
+        <div className={`${CARD} space-y-3`}>
+          <p className={ERR}>Could not check for changes made elsewhere. Saving is paused until the check works.</p>
+          <button type="button" className={BTN_OUTLINE} onClick={() => void handleConflict()}>Check again</button>
+        </div>
       )}
 
       {conflict && (

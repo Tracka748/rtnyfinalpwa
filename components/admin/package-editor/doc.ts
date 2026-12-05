@@ -51,6 +51,8 @@ export interface VersionDoc {
   head: VersionHead
   editable: boolean
   components: ComponentView[]
+  /** The raw list from the response, untouched, for componentsFromResponse (it needs the ids the views drop). */
+  rawComponents: unknown[]
   events: EventView[]
 }
 
@@ -104,6 +106,7 @@ export function parseVersionDoc(json: unknown): VersionDoc | null {
     },
     editable: d.editable,
     components: (Array.isArray(d.components) ? d.components : []).map(parseComponent).filter((c): c is ComponentView => c !== null),
+    rawComponents: Array.isArray(d.components) ? d.components : [],
     events: (Array.isArray(d.events) ? d.events : []).map(parseEvent).filter((e): e is EventView => e !== null),
   }
 }

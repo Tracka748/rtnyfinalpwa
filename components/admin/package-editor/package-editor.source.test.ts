@@ -85,7 +85,8 @@ describe('save, conflict and submit behaviour', () => {
   it('on a 409 it refetches, merges with mergeConflict, and applies the merge only when there are no clashes', () => {
     expect(page).toContain('mergeConflict(cur.base, cur.form, theirsForm)')
     expect(page).toContain('formFromVersion(fresh.version)')
-    expect(page).toContain('res.status === 409) await handleConflict()')
+    // 5b-2: the 409 branch first tells the queue (which pauses it), then refetches.
+    expect(page).toMatch(/res\.status === 409\) \{\s*report\(FIELDS_KIND, \{ result: 'conflict' \}\)\s*await handleConflict\(\)/)
     expect(page).toContain('Updated with changes made elsewhere. Your edits were kept.')
     expect(page).toMatch(/m\.clashes\.length === 0\) \{\s*send\(\{ type: 'resolve', merged: m\.merged \}\)/)
     expect(page).toContain('<ConflictPanel')
@@ -105,7 +106,9 @@ describe('save, conflict and submit behaviour', () => {
 
   it('submit is gated by canSubmit and shows the reason; Save now dispatches the save', () => {
     expect(page).toContain('canSubmit(cur).ok')
-    expect(page).toContain('const submit = canSubmit(s)')
+    // 5b-2: Submit also waits for the save queue to be idle, with its own reason.
+    expect(page).toContain('const submitCheck = canSubmit(s)')
+    expect(page).toContain('const submit = submitCheck.ok && !queueIdle')
     const wf = read(`${DIR}/WorkflowActions.tsx`)
     expect(wf).toContain('canSubmit.reason')
     expect(wf).toContain('disabled={!canSubmit.ok || busy !== null}')
@@ -127,6 +130,87 @@ describe('save, conflict and submit behaviour', () => {
     expect(EDITOR_EXPLAINER).toContain('does not change the live page')
     expect(EDITOR_EXPLAINER).toContain('keep the snapshot they were made with')
     expect(read(`${DIR}/SaveStatus.tsx`)).toContain('aria-live="polite"')
+  })
+})
+
+describe('save queue wiring', () => {
+  it('a fields write is requested only while dirty or after a failed save, with something to send, and only through requestSave', () => {
+    expect(page).toMatch(
+      /if \(!editable \|\| \(cur\.status !== 'dirty' && cur\.status !== 'error'\) \|\| planFromState\(cur\)\.kind !== 'send'\) return\s*applyStep\(requestSave\(qRef\.current, FIELDS_KIND\)\)/
+    )
+    expect(page.match(/requestSave\(/g)).toHaveLength(1)
+  })
+
+  it('Save now works after a failed save, but never while saving, in conflict, queued, or with nothing to send', () => {
+    expect(page).toContain(
+      "const canSaveNow = editable && (s.status === 'dirty' || s.status === 'error') && !isPending(queue, FIELDS_KIND) && planFromState(s).kind === 'send'"
+    )
+    // 'saving' and 'conflict' are not in either allow-list.
+    const guard = page.slice(page.indexOf('const save = useCallback'), page.indexOf('const saveRef'))
+    expect(guard).not.toMatch(/'saving'|'conflict'/)
+    // Autosave itself still fires only from dirty (shouldAutosave requires it), so a failed save is never retried on its own.
+    expect(page).toContain('if (shouldAutosave(sRef.current, Date.now())) void saveRef.current()')
+  })
+
+  it('the draft PUT runs only when the queue starts it, with the queue revision', () => {
+    expect(page).toContain('if (start.kind === FIELDS_KIND) void runFieldsSave(start.revision)')
+    expect(page.match(/runFieldsSave\(/g)).toHaveLength(1) // called only from the queue's start
+    expect(page.indexOf('const runFieldsSave')).toBeLessThan(page.indexOf('const res = await fetch(`${base}/draft`'))
+  })
+
+  it('the plan is built after the turn starts, after adopting the queue revision', () => {
+    const adopt = page.indexOf("send({ type: 'adoptRevision', revision })")
+    const plan = page.indexOf('const plan = planFromState(cur)')
+    const start = page.indexOf("send({ type: 'saveStart' })")
+    expect(adopt).toBeGreaterThan(page.indexOf('const runFieldsSave'))
+    expect(adopt).toBeLessThan(plan)
+    expect(plan).toBeLessThan(start)
+    expect(page).toContain("report(FIELDS_KIND, { result: 'skipped' })")
+  })
+
+  it('every ending of a fields write is reported to the queue, so it is never left stuck', () => {
+    for (const r of ["{ result: 'ok', revision: data.revision }", "{ result: 'conflict' }", "{ result: 'failed' }", "{ result: 'skipped' }"]) {
+      expect(page, r).toContain(`report(FIELDS_KIND, ${r})`)
+    }
+    // the network-error path reports too
+    expect(page).toMatch(/catch \{\s*send\(\{ type: 'saveFail', message: saveError\(null, null\) \}\)\s*report\(FIELDS_KIND, \{ result: 'failed' \}\)/)
+  })
+
+  it('while a fields write waits its turn, the indicator says so and the reducer is not started', () => {
+    expect(page).toContain("const WAITING_TEXT = 'Waiting for the other save…'")
+    expect(page).toContain('fieldsWaiting ? WAITING_TEXT : saveIndicatorText(s)')
+  })
+
+  it('after a 409: merge the fields, check the components against their base, then adopt the revision', () => {
+    const body = page.slice(page.indexOf('const handleConflict'), page.indexOf('const runFieldsSave'))
+    const merge = body.indexOf('mergeConflict(cur.base, cur.form, theirsForm)')
+    const comps = body.indexOf('syncComponents(fresh)')
+    const adopt = body.indexOf('applyStep(adoptRevision(qRef.current, fresh.head.revision))')
+    expect(merge).toBeGreaterThan(-1)
+    expect(merge).toBeLessThan(comps)
+    expect(comps).toBeLessThan(adopt)
+    // A failed refetch leaves the queue paused and offers a retry instead of sending on a stale revision.
+    expect(page).toContain('setRecheck(true) // the queue stays paused until a check succeeds')
+    expect(page).toContain('onClick={() => void handleConflict()}>Check again')
+  })
+
+  it('a waiting components write is cancelled unless the server list is exactly the base', () => {
+    const sync = page.slice(page.indexOf('const syncComponents'), page.indexOf('const applyFresh'))
+    expect(sync).toContain('componentsAfterRefetch(compBaseRef.current, compCurrentRef.current, server)')
+    expect(sync).toMatch(/if \(action === 'unchanged'\) return\s*const q = cancelSave\(qRef\.current, COMPONENTS_KIND\)/)
+  })
+
+  it('the page never starts a components send on its own: nothing to send until 5d', () => {
+    expect(page).toContain('else report(COMPONENTS_KIND, { result: \'skipped\' })')
+    expect(page).not.toMatch(/requestSave\(qRef\.current, COMPONENTS_KIND\)/)
+  })
+
+  it('submit, withdraw and review need an idle queue, and their refetch adopts into the queue and the reducer', () => {
+    expect(page).toContain('if (busy || !isIdle(qRef.current) ||')
+    expect(page).toContain("if (!isIdle(qRef.current)) return { ok: false, message: 'A save is still running. Try again in a moment.', close: false }")
+    const fresh = page.slice(page.indexOf('const applyFresh'), page.indexOf('const handleConflict'))
+    expect(fresh).toContain("send({ type: 'resolve', merged: theirs })") // the reducer adopts fresh.head.revision
+    expect(fresh).toContain('applyStep(adoptRevision(qRef.current, fresh.head.revision))') // and so does the queue
   })
 })
 
