@@ -49,3 +49,7 @@ next-env.d.ts
 
 nul
 supabase/.temp/
+
+# Per-machine Claude Code settings (permissions, local paths)
+.claude/settings.json
+.claude/settings.local.json
