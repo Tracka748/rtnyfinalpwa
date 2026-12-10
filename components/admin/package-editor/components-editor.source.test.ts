@@ -26,12 +26,13 @@ describe('they send nothing, and the page mounts them', () => {
     }
   })
 
-  it('the page mounts the editor and the conflict panel once each; ReadinessList sits in WorkflowActions', () => {
+  it('the page mounts the editor and the conflict panel once each; ReadinessList sits in WorkflowActions and ReviewActions', () => {
     const page = read(PAGE)
     expect(page.match(/<ComponentsEditor\b/g)).toHaveLength(1)
     expect(page.match(/<ComponentsConflictPanel\b/g)).toHaveLength(1)
     expect(page).not.toContain('<ReadinessList')
     expect(read(`${DIR}/WorkflowActions.tsx`).match(/<ReadinessList\b/g)).toHaveLength(1)
+    expect(read(`${DIR}/ReviewActions.tsx`).match(/<ReadinessList\b/g)).toHaveLength(1)
   })
 
   it('props are named list, items or theirs, never components', () => {

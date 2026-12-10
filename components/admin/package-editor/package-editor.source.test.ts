@@ -338,8 +338,19 @@ describe('components save, reload and conflict (5d)', () => {
     const wf = read(`${DIR}/WorkflowActions.tsx`)
     expect(wf).toContain('<ReadinessList items={readiness} stage="submit" />')
     expect(wf.indexOf('<ReadinessList')).toBeLessThan(wf.indexOf('Submit for review'))
-    // Not above Approve yet (a later commit).
-    expect(read(`${DIR}/ReviewActions.tsx`)).not.toContain('ReadinessList')
+  })
+
+  it('5d commit 3: the readiness list also sits above Approve, display only, from the loaded list, only in review', () => {
+    const actions = read(`${DIR}/ReviewActions.tsx`)
+    expect(actions).toContain('<ReadinessList items={readiness} stage="approve" />')
+    expect(actions.indexOf('<ReadinessList')).toBeLessThan(actions.indexOf(">Approve</button>"))
+    // The buttons are exactly as before: only busy disables them, never the readiness list.
+    expect(actions).toContain(`<button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => openSheet('approve')}>Approve</button>`)
+    expect(actions).toContain(`<button type="button" className={BTN_OUTLINE} disabled={busy} onClick={() => openSheet('request_changes')}>Request changes</button>`)
+    expect(actions).not.toMatch(/disabled=\{[^}]*readiness/)
+    // Computed on the page from the version's own list, only while it is in review, and handed over as a prop.
+    expect(page).toMatch(/const reviewIssues = useMemo\(\s*\(\) => \(isReviewable\(status\) \? findIssues\(componentsFromResponse\(doc\.rawComponents\)\) : \[\]\),\s*\[status, doc\.rawComponents\],\s*\)/)
+    expect(page).toContain('{isReviewable(status) && <ReviewActions loadLive={loadLive} onReview={review} readiness={reviewIssues} />}')
   })
 
   it('the editor is mounted only while editable, the read-only summary only when not', () => {

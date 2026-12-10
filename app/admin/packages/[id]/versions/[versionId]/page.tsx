@@ -584,6 +584,12 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   }
 
   const status = doc.head.status
+  // While in review: what the server would refuse at approve time, from the version's list as last loaded.
+  // Display only; the server checks again when Approve is pressed.
+  const reviewIssues = useMemo(
+    () => (isReviewable(status) ? findIssues(componentsFromResponse(doc.rawComponents)) : []),
+    [status, doc.rawComponents],
+  )
   const locked = !editable || s.status === 'conflict'
   const fieldsWaiting = s.status === 'dirty' && isPending(queue, FIELDS_KIND) && queue.running !== FIELDS_KIND
   const canSaveNow = editable && (s.status === 'dirty' || s.status === 'error') && !isPending(queue, FIELDS_KIND) && planFromState(s).kind === 'send'
@@ -707,7 +713,7 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
         {reviewMsg && <p className={reviewMsg.error ? ERR : `${BODY} break-words text-[#59FFA0]`}>{reviewMsg.text}</p>}
       </div>
 
-      {isReviewable(status) && <ReviewActions loadLive={loadLive} onReview={review} />}
+      {isReviewable(status) && <ReviewActions loadLive={loadLive} onReview={review} readiness={reviewIssues} />}
 
       <ReviewNote status={status} reviewNote={doc.head.review_note} events={doc.events} />
     </div>
