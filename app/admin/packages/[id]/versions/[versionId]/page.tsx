@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import {
   AUTOSAVE_MS, canSubmit, formFromVersion, initialEditorState, mergeConflict, pickField, planFromState,
@@ -8,6 +8,8 @@ import {
   type EditorEvent, type EditorState, type FieldKey, type FormState, type PricingForm,
 } from '@/lib/admin-package-editor'
 import { NETWORK_ERROR } from '@/lib/admin-package-ui'
+import { ComponentsConflictPanel } from '@/components/admin/package-editor/ComponentsConflictPanel'
+import { ComponentsEditor } from '@/components/admin/package-editor/ComponentsEditor'
 import { ComponentsSummary } from '@/components/admin/package-editor/ComponentsSummary'
 import { ConflictPanel } from '@/components/admin/package-editor/ConflictPanel'
 import { ContentSection } from '@/components/admin/package-editor/ContentSection'
@@ -29,7 +31,10 @@ import {
   adoptRevision, cancelSave, finishSave, initialQueue, isIdle, isPending, requestSave,
   type Outcome, type SaveKind, type SaveQueue, type Start, type Step,
 } from '@/lib/admin-package-save-queue'
-import { componentsAfterRefetch, componentsFromResponse, type ComponentForm } from '@/lib/admin-package-components'
+import {
+  buildComponentsBody, componentsAfterRefetch, componentsAsText, componentsError, componentsFromResponse, findIssues,
+  rebaseMine, sameComponents, takeTheirs, type ComponentForm, type RefetchAction,
+} from '@/lib/admin-package-components'
 import { BTN_OUTLINE, CARD, ERR, heldMessage } from '@/components/admin/package-editor/fields'
 import { BODY } from '@/components/admin/requests/ui'
 
@@ -39,6 +44,24 @@ const FIELDS_KIND: SaveKind = 'fields'
 const COMPONENTS_KIND: SaveKind = 'components'
 const WAITING_TEXT = 'Waiting for the other save…'
 const LOAD_FAILED = 'This draft could not be loaded.'
+const RELOAD_FAILED = 'Saved, but the list could not be reloaded. Reload it to keep editing.'
+// The UnsavedNotice key for the unsaved list when the draft stops being editable.
+const LIST_NOTICE_KEY = 'what-is-included'
+
+/**
+ * Why Submit must wait for the list, or null. Unsaved, waiting, conflicted or not-yet-reloaded lists block it,
+ * and so does anything findIssues says blocks submit (no components, a component without options or default).
+ */
+function listSubmitBlock(
+  list: readonly ComponentForm[], base: readonly ComponentForm[],
+  state: { conflictOpen: boolean; needsReload: boolean; pending: boolean },
+): string | null {
+  if (state.conflictOpen) return 'Resolve the conflict in What is included first.'
+  if (state.needsReload) return 'Reload the list in What is included first.'
+  if (state.pending || !sameComponents(list, base)) return 'Save What is included first.'
+  if (findIssues(list).some(i => i.blocks === 'submit')) return 'Fix the items listed above first.'
+  return null
+}
 
 async function fetchDoc(pkgId: string, versionId: string): Promise<VersionDoc | { error: string }> {
   try {
@@ -155,28 +178,60 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   }, [])
   const report = useCallback((kind: SaveKind, outcome: Outcome) => applyStep(finishSave(qRef.current, kind, outcome)), [applyStep])
 
-  // ---- components: no editor yet (5d). The base and the working list both come from the server's raw list. ----
-  const compBaseRef = useRef<ComponentForm[]>(componentsFromResponse(initialDoc.rawComponents))
-  const compCurrentRef = useRef<ComponentForm[]>(compBaseRef.current)
-  const compTheirsRef = useRef<ComponentForm[] | null>(null)
+  // ---- components (What is included). The working list, its base (the list as last loaded), an open conflict,
+  // a status line and a needs-reload flag. Each lives in a ref (read synchronously by the save) and in state. ----
+  const [initialList] = useState(() => componentsFromResponse(initialDoc.rawComponents))
+  const compBaseRef = useRef<ComponentForm[]>(initialList)
+  const compCurrentRef = useRef<ComponentForm[]>(initialList)
+  const compConflictRef = useRef<{ theirs: ComponentForm[] } | null>(null)
+  const compNeedsReloadRef = useRef(false)
+  const confirmEmptyRef = useRef(false)
+  // One automatic retry after a 409 that changed nothing, per press of Save components. Set by saveComponents,
+  // spent by handleConflict, and reset by every finished outcome (ok, failed, skipped).
+  const compRetryRef = useRef(false)
+  const [compBase, setCompBase] = useState<ComponentForm[]>(initialList)
+  const [compList, setCompList] = useState<ComponentForm[]>(initialList)
+  const [compConflict, setCompConflictState] = useState<{ theirs: ComponentForm[] } | null>(null)
+  const [compNeedsReload, setCompNeedsReloadState] = useState(false)
+  const [compStatus, setCompStatus] = useState<{ text: string; error: boolean } | null>(null)
+  const [reloading, setReloading] = useState(false)
+
+  const setLists = useCallback((list: ComponentForm[], listBase: ComponentForm[]) => {
+    compCurrentRef.current = list
+    compBaseRef.current = listBase
+    setCompList(list)
+    setCompBase(listBase)
+  }, [])
+  const setCompConflict = useCallback((c: { theirs: ComponentForm[] } | null) => {
+    compConflictRef.current = c
+    setCompConflictState(c)
+  }, [])
+  const setCompNeedsReload = useCallback((v: boolean) => {
+    compNeedsReloadRef.current = v
+    setCompNeedsReloadState(v)
+  }, [])
 
   // After any refetch: compare the server's list with the base. A list built on an old base is never sent:
   // a waiting components write is cancelled unless the server's list is exactly the base.
-  const syncComponents = useCallback((fresh: VersionDoc) => {
+  const syncComponents = useCallback((fresh: VersionDoc): RefetchAction => {
     const server = componentsFromResponse(fresh.rawComponents)
     const action = componentsAfterRefetch(compBaseRef.current, compCurrentRef.current, server)
-    if (action === 'unchanged') return
+    if (action === 'unchanged') return action
     const q = cancelSave(qRef.current, COMPONENTS_KIND)
     qRef.current = q
     setQueue(q)
+    // No longer editable: keep the unsaved list on screen (UnsavedNotice) instead of replacing it or asking.
+    if (!fresh.editable) return action
     if (action === 'replace') {
-      compBaseRef.current = server
-      compCurrentRef.current = server
-      compTheirsRef.current = null
+      setLists(server, server)
+      setCompConflict(null)
+      setCompStatus({ text: 'What is included was updated with changes made elsewhere.', error: false })
     } else {
-      compTheirsRef.current = server // 'conflict': 5d shows the choice (Use theirs by default)
+      setCompConflict({ theirs: server }) // the conflict panel opens, Use theirs first
+      setCompStatus(null)
     }
-  }, [])
+    return action
+  }, [setLists, setCompConflict])
 
   // Replaces everything (form, base, revision) with the server's version. Only used when nothing is unsaved.
   const applyFresh = useCallback((fresh: VersionDoc) => {
@@ -190,7 +245,8 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
 
   // 409 on either path: the queue is already paused (finishSave with 'conflict'). Refetch once, merge the fields,
   // check the components against their base, then adopt the server's revision, which unpauses the queue.
-  const handleConflict = useCallback(async () => {
+  // source is the path whose write was refused; it is not given by Check again.
+  const handleConflict = useCallback(async (source?: SaveKind) => {
     setRecheck(false)
     const fresh = await fetchDoc(pkgId, versionId)
     if ('error' in fresh) {
@@ -200,6 +256,8 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
     }
     setDoc(fresh)
     const cur = sRef.current
+    // Whether the text had unsaved edits before this refetch. A components-only 409 usually finds none.
+    const hadEdits = unsavedFields(cur.base, cur.form).length > 0
     const theirsForm = formFromVersion(fresh.version)
     const m = mergeConflict(cur.base, cur.form, theirsForm)
     send({ type: 'conflict', theirs: { form: theirsForm, revision: fresh.head.revision } })
@@ -212,13 +270,28 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
     } else if (m.clashes.length === 0) {
       send({ type: 'resolve', merged: m.merged })
       setConflict(null)
-      setNotice('Updated with changes made elsewhere. Your edits were kept.')
+      // Only say edits were kept when there were edits. A clean form just takes theirs, silently.
+      setNotice(hadEdits ? 'Updated with changes made elsewhere. Your edits were kept.' : null)
     } else {
       setConflict({ merged: m.merged, theirs: theirsForm, clashes: m.clashes })
       setNotice(null)
     }
-    syncComponents(fresh)
+    const compAction = syncComponents(fresh)
     applyStep(adoptRevision(qRef.current, fresh.head.revision))
+    if (source === COMPONENTS_KIND) {
+      // Our components write was refused, but the server's list is exactly the base it was built on (only the
+      // revision moved): ask once more, so it is rebuilt from the current list with the adopted revision.
+      // At most one retry per press of Save components: the retry spends it, so a second 409 does not loop.
+      const mayRetry = compRetryRef.current
+      compRetryRef.current = false
+      if (compAction === 'unchanged' && fresh.editable) {
+        if (mayRetry) {
+          applyStep(requestSave(qRef.current, COMPONENTS_KIND))
+        } else {
+          setCompStatus({ text: 'The list could not be saved because the draft keeps changing. Try again.', error: true })
+        }
+      }
+    }
   }, [pkgId, versionId, send, syncComponents, applyStep])
 
   // The fields write. It runs only when the queue starts it, with the queue's revision, and builds its plan
@@ -252,10 +325,126 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
     }
   }, [base, send, report, handleConflict])
 
-  // What the queue started. Components writes arrive in 5d; until then there is nothing to send for them.
+  // The server's list after a successful components save or a Reload list: it becomes both the list and its base,
+  // and the doc is refreshed. Never a revision: the caller decides that (and Reload list never adopts one).
+  const takeServerList = useCallback((fresh: VersionDoc) => {
+    setDoc(fresh)
+    const server = componentsFromResponse(fresh.rawComponents)
+    setLists(server, server)
+    setCompConflict(null)
+  }, [setLists, setCompConflict])
+
+  // The components write. It runs only when the queue starts it, with the queue's revision, and builds its body
+  // only now, from the list as it is at this moment. The editor is locked from the request until this ends, so the
+  // list sent is the list on screen when the answer comes back.
+  const runComponentsSave = useCallback(async (revision: number, confirmEmpty: boolean) => {
+    const list = compCurrentRef.current
+    if (compConflictRef.current || compNeedsReloadRef.current || sameComponents(list, compBaseRef.current)) {
+      compRetryRef.current = false
+      report(COMPONENTS_KIND, { result: 'skipped' })
+      return
+    }
+    const compBuilt = buildComponentsBody(list, revision, { confirmEmpty })
+    if (!compBuilt.ok) {
+      setCompStatus({ text: compBuilt.error, error: true })
+      compRetryRef.current = false
+      report(COMPONENTS_KIND, { result: 'skipped' })
+      return
+    }
+    setCompStatus(null)
+    try {
+      const res = await fetch(`${base}/draft`, { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify(compBuilt.body) })
+      const json: unknown = await res.json().catch(() => null)
+      const data = (json as { data?: { revision?: unknown } } | null)?.data
+      if (res.ok && typeof data?.revision === 'number') {
+        // The revision our own write returned. Not the reload's: a write by someone else after ours must still
+        // give the next fields save a 409, so their text is merged instead of overwritten.
+        const savedRevision = data.revision
+        confirmEmptyRef.current = false
+        // The queue's turn is held through the reload, so no other write starts before the list is replaced.
+        const fresh = await fetchDoc(pkgId, versionId)
+        if ('error' in fresh) {
+          setCompNeedsReload(true)
+          setCompStatus({ text: RELOAD_FAILED, error: true })
+        } else {
+          takeServerList(fresh)
+          setCompStatus({ text: 'What is included was saved.', error: false })
+        }
+        send({ type: 'adoptRevision', revision: savedRevision })
+        compRetryRef.current = false
+        report(COMPONENTS_KIND, { result: 'ok', revision: savedRevision })
+      } else if (res.status === 409) {
+        report(COMPONENTS_KIND, { result: 'conflict' })
+        await handleConflict(COMPONENTS_KIND)
+      } else {
+        setCompStatus({ text: componentsError(res.status, json), error: true })
+        compRetryRef.current = false
+        report(COMPONENTS_KIND, { result: 'failed' })
+      }
+    } catch {
+      setCompStatus({ text: componentsError(null, null), error: true })
+      compRetryRef.current = false
+      report(COMPONENTS_KIND, { result: 'failed' })
+    }
+  }, [base, pkgId, versionId, send, report, handleConflict, takeServerList, setCompNeedsReload])
+
+  // What the queue started, with the revision to send.
   runStartRef.current = (start: NonNullable<Start>) => {
     if (start.kind === FIELDS_KIND) void runFieldsSave(start.revision)
-    else report(COMPONENTS_KIND, { result: 'skipped' })
+    else void runComponentsSave(start.revision, confirmEmptyRef.current)
+  }
+
+  // Save components: asks the queue for a components write. Only with changes, no conflict and nothing to reload.
+  const saveComponents = useCallback((confirmEmpty: boolean) => {
+    if (!editable || compConflictRef.current || compNeedsReloadRef.current) return
+    if (isPending(qRef.current, COMPONENTS_KIND) || sameComponents(compCurrentRef.current, compBaseRef.current)) return
+    confirmEmptyRef.current = confirmEmpty
+    compRetryRef.current = true // this press may be retried once after a 409 that changed nothing
+    setCompStatus(null)
+    applyStep(requestSave(qRef.current, COMPONENTS_KIND))
+  }, [editable, applyStep])
+
+  // Edits from the editor. It never calls this while locked; this checks again.
+  const editComponents = useCallback((next: ComponentForm[]) => {
+    if (compConflictRef.current || compNeedsReloadRef.current || isPending(qRef.current, COMPONENTS_KIND)) return
+    confirmEmptyRef.current = false
+    compCurrentRef.current = next
+    setCompList(next)
+    setCompStatus(null)
+  }, [])
+
+  // Conflict choices. Neither saves: Use theirs adopts the server's list, Keep mine rebases yours onto it, and
+  // the admin then presses Save components (which shows what will replace theirs).
+  const chooseTheirList = () => {
+    const c = compConflictRef.current
+    if (!c) return
+    const theirs = takeTheirs(c.theirs)
+    setLists(theirs, theirs)
+    setCompConflict(null)
+    setCompStatus({ text: 'Their list is shown. Your unsaved changes were discarded.', error: false })
+  }
+  const chooseMyList = () => {
+    const c = compConflictRef.current
+    if (!c) return
+    setLists(rebaseMine(compCurrentRef.current, c.theirs), c.theirs)
+    setCompConflict(null)
+    setCompStatus({ text: 'Your list is kept but not saved. Press Save components to replace theirs.', error: false })
+  }
+
+  // Reload list, after a save whose reload failed. It replaces only the list, its base and the doc. It never
+  // adopts a revision: the reloaded one was not returned by our own write.
+  async function reloadList() {
+    if (reloading) return
+    setReloading(true)
+    const fresh = await fetchDoc(pkgId, versionId)
+    setReloading(false)
+    if ('error' in fresh) {
+      setCompStatus({ text: 'The list could not be reloaded. Try again.', error: true })
+      return
+    }
+    takeServerList(fresh)
+    setCompNeedsReload(false)
+    setCompStatus({ text: 'List reloaded.', error: false })
   }
 
   // Asks the queue for a fields write. Only while there are unsaved, valid edits: status dirty, or error (Save now
@@ -280,14 +469,17 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
     return () => clearTimeout(t)
   }, [s.status, s.lastEditAt, editable])
 
-  // Warn before leaving with text that is not saved.
+  // Warn before leaving with text or a list that is not saved.
+  const compPending = isPending(queue, COMPONENTS_KIND)
+  const compChanged = !sameComponents(compList, compBase)
   useEffect(() => {
-    const unsaved = s.status === 'dirty' || s.status === 'saving' || s.status === 'error' || s.status === 'conflict' || s.held.length > 0
-    if (!unsaved) return
+    const unsavedText = s.status === 'dirty' || s.status === 'saving' || s.status === 'error' || s.status === 'conflict' || s.held.length > 0
+    const unsavedList = compChanged || compPending || compConflict !== null || compNeedsReload
+    if (!unsavedText && !unsavedList) return
     const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
-  }, [s.status, s.held.length])
+  }, [s.status, s.held.length, compChanged, compPending, compConflict, compNeedsReload])
 
   const edit = (form: FormState) => send({ type: 'edit', form, now: Date.now() })
   const onContent = (patch: Partial<FormState>) => edit({ ...sRef.current.form, ...patch })
@@ -307,7 +499,11 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   // ---- submit / withdraw (they do not bump the revision; refetch so status, editable and the note are fresh) ----
   async function transition(kind: 'submit' | 'withdraw') {
     const cur = sRef.current
-    if (busy || !isIdle(qRef.current) || (kind === 'submit' && !canSubmit(cur).ok)) return
+    const listBlock = () => listSubmitBlock(compCurrentRef.current, compBaseRef.current, {
+      conflictOpen: compConflictRef.current !== null, needsReload: compNeedsReloadRef.current,
+      pending: isPending(qRef.current, COMPONENTS_KIND),
+    })
+    if (busy || !isIdle(qRef.current) || (kind === 'submit' && (!canSubmit(cur).ok || listBlock() !== null))) return
     setBusy(kind)
     setActionMsg(null)
     try {
@@ -392,12 +588,42 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   const fieldsWaiting = s.status === 'dirty' && isPending(queue, FIELDS_KIND) && queue.running !== FIELDS_KIND
   const canSaveNow = editable && (s.status === 'dirty' || s.status === 'error') && !isPending(queue, FIELDS_KIND) && planFromState(s).kind === 'send'
   const queueIdle = isIdle(queue)
+
+  // What is included: locked while its save waits or runs, while a conflict is open, or until the list is reloaded.
+  const compRunning = queue.running === COMPONENTS_KIND
+  const compLocked = compPending || compConflict !== null || compNeedsReload
+  const compLockedReason = compNeedsReload
+    ? RELOAD_FAILED
+    : compConflict !== null
+      ? 'Choose Use theirs or Keep mine above to edit the list again.'
+      : compRunning
+        ? 'Saving the list. You can edit it again when the save is done.'
+        : compPending
+          ? 'The list will save after the other save finishes. You can edit it again then.'
+          : null
+  const compStatusLine = compPending && !compRunning ? { text: WAITING_TEXT, error: false } : compStatus
+  const compIssues = useMemo(() => findIssues(compList), [compList])
+
+  // Submit needs the text saved (canSubmit), an idle queue, and the list saved and ready.
   const submitCheck = canSubmit(s)
-  const submit = submitCheck.ok && !queueIdle
-    ? { ok: false, reason: 'A save is still running. Try again in a moment.' }
-    : submitCheck
+  const listBlockReason = listSubmitBlock(compList, compBase, {
+    conflictOpen: compConflict !== null, needsReload: compNeedsReload, pending: compPending,
+  })
+  const submit = !submitCheck.ok
+    ? submitCheck
+    : !queueIdle
+      ? { ok: false, reason: 'A save is still running. Try again in a moment.' }
+      : listBlockReason !== null
+        ? { ok: false, reason: listBlockReason }
+        : submitCheck
   const pricingError = heldMessage(s.held, 'pricing_terms')
-  const lostText = !editable ? unsavedFields(s.base, s.form) : []
+  // Unsaved when the draft stopped being editable: the text, and the list if it differs from the last saved one.
+  const lostText = !editable
+    ? [
+        ...unsavedFields(s.base, s.form),
+        ...(compChanged ? [{ key: LIST_NOTICE_KEY, label: 'What is included', text: componentsAsText(compList) }] : []),
+      ]
+    : []
 
   return (
     <div className="space-y-6">
@@ -442,7 +668,27 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
       <ContentSection form={s.form} held={s.held} disabled={locked} onChange={onContent} />
       <PricingSection pricing={s.form.pricing} error={pricingError} disabled={locked} onChange={onPricing} />
 
-      <ComponentsSummary components={doc.components} />
+      {editable && compConflict && (
+        <ComponentsConflictPanel list={compList} theirs={compConflict.theirs} onUseTheirs={chooseTheirList} onKeepMine={chooseMyList} />
+      )}
+
+      {editable && compNeedsReload && (
+        <div className={`${CARD} space-y-3`}>
+          <p className={ERR}>{RELOAD_FAILED}</p>
+          <button type="button" className={BTN_OUTLINE} disabled={reloading} onClick={() => void reloadList()}>
+            {reloading ? 'Reloading…' : 'Reload list'}
+          </button>
+        </div>
+      )}
+
+      {editable ? (
+        <ComponentsEditor
+          list={compList} base={compBase} locked={compLocked} lockedReason={compLockedReason} saving={compRunning}
+          status={compStatusLine} onChange={editComponents} onSave={saveComponents}
+        />
+      ) : (
+        <ComponentsSummary components={doc.components} />
+      )}
 
       {routing ? (
         <RoutingSection routing={routing} onSave={saveRouting} />
@@ -453,7 +699,7 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
       )}
 
       <WorkflowActions
-        status={status} editable={editable} canSubmit={submit} busy={busy} message={actionMsg}
+        status={status} editable={editable} canSubmit={submit} busy={busy} message={actionMsg} readiness={compIssues}
         onSubmit={() => void transition('submit')} onWithdraw={() => void transition('withdraw')}
       />
 

@@ -59,6 +59,14 @@ export function ComponentsEditor({ list, base, locked, lockedReason, saving, sta
   const [picker, setPicker] = useState<PickerState>(null)
   const [confirmEmpty, setConfirmEmpty] = useState(false)
   const [focusKey, setFocusKey] = useState<string | null>(null)
+  // Focus: opening the remove-all confirm moves to its Cancel; Cancel returns to Save components.
+  const saveRef = useRef<HTMLButtonElement>(null)
+  const emptyCancelRef = useRef<HTMLButtonElement>(null)
+  const backToSave = useRef(false)
+  useEffect(() => {
+    if (confirmEmpty) emptyCancelRef.current?.focus()
+    else if (backToSave.current) { backToSave.current = false; saveRef.current?.focus() }
+  }, [confirmEmpty])
 
   // Client keys for new rows come from a counter, never from the clock or randomness, and skip any key in use.
   const seq = useRef(0)
@@ -177,13 +185,18 @@ export function ComponentsEditor({ list, base, locked, lockedReason, saving, sta
               >
                 Remove all components
               </button>
-              <button type="button" className={BTN_OUTLINE} onClick={() => setConfirmEmpty(false)}>Cancel</button>
+              <button
+                type="button" className={BTN_OUTLINE} ref={emptyCancelRef}
+                onClick={() => { backToSave.current = true; setConfirmEmpty(false) }}
+              >
+                Cancel
+              </button>
             </div>
           </div>
         ) : (
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <button
-              type="button" className={BTN_PRIMARY} disabled={!canSave} onClick={save}
+              type="button" className={BTN_PRIMARY} ref={saveRef} disabled={!canSave} onClick={save}
               aria-describedby={saveReason ? saveReasonId : undefined}
             >
               {saving ? 'Saving components…' : summary.hasChanges ? `Save components (${summary.text})` : 'Save components'}
@@ -217,6 +230,14 @@ interface CardProps {
 
 function ComponentCard({ item: c, idBase, index, count, issues, locked, apply, onRemove, onAddOption, onChangeOption }: CardProps) {
   const [confirming, setConfirming] = useState(false)
+  // Focus: opening the remove confirm moves to its Cancel; Cancel returns to Remove.
+  const removeRef = useRef<HTMLButtonElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const backToRemove = useRef(false)
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus()
+    else if (backToRemove.current) { backToRemove.current = false; removeRef.current?.focus() }
+  }, [confirming])
   const name = componentName(c)
   const own = issuesFor(issues, c.key)
   const on = (fields: IssueField[]) => own.filter(i => fields.includes(i.field))
@@ -252,7 +273,10 @@ function ComponentCard({ item: c, idBase, index, count, issues, locked, apply, o
             <span aria-hidden="true">↓</span>
           </button>
           {!confirming && (
-            <button type="button" className={BTN_OUTLINE} disabled={locked} aria-label={`Remove ${name}`} onClick={() => setConfirming(true)}>
+            <button
+              type="button" className={BTN_OUTLINE} ref={removeRef} disabled={locked} aria-label={`Remove ${name}`}
+              onClick={() => setConfirming(true)}
+            >
               Remove
             </button>
           )}
@@ -268,7 +292,12 @@ function ComponentCard({ item: c, idBase, index, count, issues, locked, apply, o
               <button type="button" className={BTN_OUTLINE} disabled={locked} onClick={() => { setConfirming(false); onRemove() }}>
                 Remove
               </button>
-              <button type="button" className={BTN_OUTLINE} onClick={() => setConfirming(false)}>Cancel</button>
+              <button
+                type="button" className={BTN_OUTLINE} ref={cancelRef}
+                onClick={() => { backToRemove.current = true; setConfirming(false) }}
+              >
+                Cancel
+              </button>
             </div>
           </div>
         )}

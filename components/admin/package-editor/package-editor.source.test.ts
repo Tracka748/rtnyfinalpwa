@@ -19,17 +19,18 @@ const codeFiles = [PAGE, ...componentFiles, `${DIR}/doc.ts`, `${DIR}/fields.ts`,
 const page = read(PAGE)
 const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
 
-describe('no components in any request', () => {
-  it('the page sends a PUT only to the draft route, with the body built by the editor logic', () => {
+describe('components travel only in the components save', () => {
+  it('the page sends exactly two PUTs, both to the draft route: the fields plan and the components body', () => {
     expect(page).toContain("const plan = planFromState(cur)")
     expect(page).toContain('JSON.stringify(plan.body)')
-    expect(page.match(/method: 'PUT'/g)).toHaveLength(1)
+    expect(page.match(/method: 'PUT'/g)).toHaveLength(2)
     expect(page).toMatch(/fetch\(`\$\{base\}\/draft`, \{ method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify\(plan\.body\) \}\)/)
+    expect(page).toMatch(/fetch\(`\$\{base\}\/draft`, \{ method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify\(compBuilt\.body\) \}\)/)
   })
 
-  it('every JSON.stringify in the page is one of four known bodies', () => {
+  it('every JSON.stringify in the page is one of five known bodies', () => {
     const bodies = [...page.matchAll(/JSON\.stringify\(([^)]*(?:\([^)]*\))?[^)]*)\)/g)].map(m => m[1].trim())
-    expect(bodies.sort()).toEqual(['built.body', 'patch', 'plan.body', '{ expected_revision: cur.revision }'].sort())
+    expect(bodies.sort()).toEqual(['built.body', 'compBuilt.body', 'patch', 'plan.body', '{ expected_revision: cur.revision }'].sort())
   })
 
   it('the word "components" is only ever used for reading and display, never as a request key', () => {
@@ -79,7 +80,8 @@ describe('no components in any request', () => {
     expect(urls.sort()).toEqual([
       '`${base}/${kind}`',
       '`${base}/${path}`', // approve or request-changes, from reviewPath(kind)
-      '`${base}/draft`',
+      '`${base}/draft`', // the fields save
+      '`${base}/draft`', // the components save
       '`/api/v1/admin/packages/${pkgId}/routing`',
       '`/api/v1/admin/packages/${pkgId}/routing`',
       '`/api/v1/admin/packages/${pkgId}/versions/${versionId}`',
@@ -96,6 +98,11 @@ describe('save, conflict and submit behaviour', () => {
     expect(page).toMatch(/res\.status === 409\) \{\s*report\(FIELDS_KIND, \{ result: 'conflict' \}\)\s*await handleConflict\(\)/)
     expect(page).toContain('Updated with changes made elsewhere. Your edits were kept.')
     expect(page).toMatch(/m\.clashes\.length === 0\) \{\s*send\(\{ type: 'resolve', merged: m\.merged \}\)/)
+    // 5d: the "edits were kept" notice only when the text had unsaved edits; a clean form takes theirs silently.
+    const hc = page.slice(page.indexOf('const handleConflict'), page.indexOf('const runFieldsSave'))
+    expect(hc).toContain('const hadEdits = unsavedFields(cur.base, cur.form).length > 0')
+    expect(hc.indexOf('const hadEdits')).toBeLessThan(hc.indexOf("send({ type: 'conflict'"))
+    expect(hc).toContain("setNotice(hadEdits ? 'Updated with changes made elsewhere. Your edits were kept.' : null)")
     expect(page).toContain('<ConflictPanel')
     expect(page).toContain('pickField(conflict.merged, conflict.theirs, k)')
   })
@@ -113,9 +120,9 @@ describe('save, conflict and submit behaviour', () => {
 
   it('submit is gated by canSubmit and shows the reason; Save now dispatches the save', () => {
     expect(page).toContain('canSubmit(cur).ok')
-    // 5b-2: Submit also waits for the save queue to be idle, with its own reason.
+    // 5b-2: Submit also waits for the save queue to be idle, with its own reason. 5d: and for the list.
     expect(page).toContain('const submitCheck = canSubmit(s)')
-    expect(page).toContain('const submit = submitCheck.ok && !queueIdle')
+    expect(page).toMatch(/const submit = !submitCheck\.ok\s*\? submitCheck\s*: !queueIdle/)
     const wf = read(`${DIR}/WorkflowActions.tsx`)
     expect(wf).toContain('canSubmit.reason')
     expect(wf).toContain('disabled={!canSubmit.ok || busy !== null}')
@@ -145,7 +152,10 @@ describe('save queue wiring', () => {
     expect(page).toMatch(
       /if \(!editable \|\| \(cur\.status !== 'dirty' && cur\.status !== 'error'\) \|\| planFromState\(cur\)\.kind !== 'send'\) return\s*applyStep\(requestSave\(qRef\.current, FIELDS_KIND\)\)/
     )
-    expect(page.match(/requestSave\(/g)).toHaveLength(1)
+    // Three asks in all: the fields save, Save components, and the one retry after a 409 that changed nothing.
+    expect(page.match(/requestSave\(/g)).toHaveLength(3)
+    expect(page.match(/requestSave\(qRef\.current, FIELDS_KIND\)/g)).toHaveLength(1)
+    expect(page.match(/requestSave\(qRef\.current, COMPONENTS_KIND\)/g)).toHaveLength(2)
   })
 
   it('Save now works after a failed save, but never while saving, in conflict, queued, or with nothing to send', () => {
@@ -204,12 +214,36 @@ describe('save queue wiring', () => {
   it('a waiting components write is cancelled unless the server list is exactly the base', () => {
     const sync = page.slice(page.indexOf('const syncComponents'), page.indexOf('const applyFresh'))
     expect(sync).toContain('componentsAfterRefetch(compBaseRef.current, compCurrentRef.current, server)')
-    expect(sync).toMatch(/if \(action === 'unchanged'\) return\s*const q = cancelSave\(qRef\.current, COMPONENTS_KIND\)/)
+    expect(sync).toMatch(/if \(action === 'unchanged'\) return action\s*const q = cancelSave\(qRef\.current, COMPONENTS_KIND\)/)
+    // 'conflict' opens the panel with the server's list; 'replace' adopts it; not editable keeps the list for UnsavedNotice.
+    expect(sync).toContain('setCompConflict({ theirs: server })')
+    expect(sync).toContain('setLists(server, server)')
+    expect(sync).toContain('if (!fresh.editable) return action')
   })
 
-  it('the page never starts a components send on its own: nothing to send until 5d', () => {
-    expect(page).toContain('else report(COMPONENTS_KIND, { result: \'skipped\' })')
-    expect(page).not.toMatch(/requestSave\(qRef\.current, COMPONENTS_KIND\)/)
+  it('the queue starts the components write; it is asked for only by Save components and the unchanged retry', () => {
+    expect(page).toContain('else void runComponentsSave(start.revision, confirmEmptyRef.current)')
+    expect(page.match(/runComponentsSave\(/g)).toHaveLength(1) // called only from the queue's start
+    const ask = page.slice(page.indexOf('const saveComponents'), page.indexOf('const editComponents'))
+    expect(ask).toMatch(/if \(!editable \|\| compConflictRef\.current \|\| compNeedsReloadRef\.current\) return/)
+    expect(ask).toContain('sameComponents(compCurrentRef.current, compBaseRef.current)) return')
+    expect(ask).toContain('applyStep(requestSave(qRef.current, COMPONENTS_KIND))')
+    const retry = page.slice(page.indexOf('const handleConflict'), page.indexOf('const runFieldsSave'))
+    expect(retry).toMatch(/const mayRetry = compRetryRef\.current\s*compRetryRef\.current = false/)
+    expect(retry).toMatch(/if \(compAction === 'unchanged' && fresh\.editable\) \{\s*if \(mayRetry\) \{\s*applyStep\(requestSave\(qRef\.current, COMPONENTS_KIND\)\)/)
+  })
+
+  it('at most one automatic retry per press of Save components; a second 409 just says so', () => {
+    // Save components arms it; the 409 handling spends it before deciding; every other ending resets it.
+    const ask = page.slice(page.indexOf('const saveComponents'), page.indexOf('const editComponents'))
+    expect(ask).toMatch(/compRetryRef\.current = true[^\n]*\n\s*setCompStatus\(null\)\s*applyStep\(requestSave\(qRef\.current, COMPONENTS_KIND\)\)/)
+    expect(page.match(/compRetryRef\.current = true/g)).toHaveLength(1)
+    const run = page.slice(page.indexOf('const runComponentsSave'), page.indexOf('// What the queue started'))
+    expect(run.match(/compRetryRef\.current = false\s*report\(COMPONENTS_KIND, \{ result: '(?:ok|failed|skipped)'/g)).toHaveLength(5)
+    expect(run.match(/report\(COMPONENTS_KIND, \{ result: '(?:ok|failed|skipped)'/g)).toHaveLength(5)
+    expect(run).toMatch(/res\.status === 409\) \{\s*report\(COMPONENTS_KIND, \{ result: 'conflict' \}\)/) // not reset before the 409 handling
+    const retry = page.slice(page.indexOf('const handleConflict'), page.indexOf('const runFieldsSave'))
+    expect(retry).toMatch(/\} else \{\s*setCompStatus\(\{ text: 'The list could not be saved because the draft keeps changing\. Try again\.', error: true \}\)/)
   })
 
   it('submit, withdraw and review need an idle queue, and their refetch adopts into the queue and the reducer', () => {
@@ -218,6 +252,117 @@ describe('save queue wiring', () => {
     const fresh = page.slice(page.indexOf('const applyFresh'), page.indexOf('const handleConflict'))
     expect(fresh).toContain("send({ type: 'resolve', merged: theirs })") // the reducer adopts fresh.head.revision
     expect(fresh).toContain('applyStep(adoptRevision(qRef.current, fresh.head.revision))') // and so does the queue
+  })
+})
+
+describe('components save, reload and conflict (5d)', () => {
+  const run = page.slice(page.indexOf('const runComponentsSave'), page.indexOf('// What the queue started'))
+  const reload = page.slice(page.indexOf('async function reloadList'), page.indexOf('const save = useCallback'))
+
+  it('builds the body only after the queue starts it, with the queue revision, before sending', () => {
+    const build = run.indexOf('const compBuilt = buildComponentsBody(list, revision, { confirmEmpty })')
+    expect(build).toBeGreaterThan(-1)
+    expect(run.indexOf('const list = compCurrentRef.current')).toBeLessThan(build)
+    expect(build).toBeLessThan(run.indexOf('const res = await fetch(`${base}/draft`'))
+    expect(page.match(/buildComponentsBody\(/g)).toHaveLength(1)
+  })
+
+  it('revision race: adopts data.revision from its own PUT, never the reload\'s fresh.head.revision', () => {
+    expect(run).toContain('const savedRevision = data.revision')
+    expect(run).toContain("send({ type: 'adoptRevision', revision: savedRevision })")
+    expect(run).toContain("report(COMPONENTS_KIND, { result: 'ok', revision: savedRevision })")
+    expect(run).not.toContain('fresh.head.revision')
+    expect(run).not.toMatch(/adoptRevision\(qRef/)
+  })
+
+  it('holds the queue turn through the reload: GET and replace the list before reporting ok', () => {
+    const get = run.indexOf('const fresh = await fetchDoc(pkgId, versionId)')
+    const take = run.indexOf('takeServerList(fresh)')
+    const ok = run.indexOf("report(COMPONENTS_KIND, { result: 'ok'")
+    expect(get).toBeGreaterThan(run.indexOf('if (res.ok && typeof data?.revision === \'number\')'))
+    expect(get).toBeLessThan(take)
+    expect(take).toBeLessThan(ok)
+    const server = page.slice(page.indexOf('const takeServerList'), page.indexOf('const runComponentsSave'))
+    expect(server).toContain('const server = componentsFromResponse(fresh.rawComponents)')
+    expect(server).toContain('setLists(server, server)')
+    expect(server).toContain('setDoc(fresh)')
+  })
+
+  it('every ending of a components write is reported to the queue', () => {
+    for (const r of ["{ result: 'ok', revision: savedRevision }", "{ result: 'conflict' }", "{ result: 'failed' }", "{ result: 'skipped' }"]) {
+      expect(run, r).toContain(`report(COMPONENTS_KIND, ${r})`)
+    }
+    expect(run).toMatch(/res\.status === 409\) \{\s*report\(COMPONENTS_KIND, \{ result: 'conflict' \}\)\s*await handleConflict\(COMPONENTS_KIND\)/)
+    expect(run).toMatch(/catch \{\s*setCompStatus\(\{ text: componentsError\(null, null\), error: true \}\)\s*compRetryRef\.current = false\s*report\(COMPONENTS_KIND, \{ result: 'failed' \}\)/)
+    expect(run.match(/report\(COMPONENTS_KIND, \{ result: 'failed' \}\)/g)).toHaveLength(2)
+  })
+
+  it('a failed reload keeps the list, locks it and offers Reload list, which never adopts a revision', () => {
+    expect(run).toMatch(/if \('error' in fresh\) \{\s*setCompNeedsReload\(true\)\s*setCompStatus\(\{ text: RELOAD_FAILED, error: true \}\)/)
+    expect(page).toContain("const RELOAD_FAILED = 'Saved, but the list could not be reloaded. Reload it to keep editing.'")
+    expect(page).toContain("onClick={() => void reloadList()}")
+    expect(page).toContain("{reloading ? 'Reloading…' : 'Reload list'}")
+    expect(reload).toContain('takeServerList(fresh)')
+    expect(reload).toContain('setCompNeedsReload(false)')
+    expect(reload).not.toMatch(/adoptRevision|applyStep|report\(|send\(|requestSave/)
+  })
+
+  it('conflict choices: Use theirs takes theirs, Keep mine rebases mine; neither saves', () => {
+    const choices = page.slice(page.indexOf('const chooseTheirList'), page.indexOf('async function reloadList'))
+    expect(choices).toContain('const theirs = takeTheirs(c.theirs)')
+    expect(choices).toContain('setLists(rebaseMine(compCurrentRef.current, c.theirs), c.theirs)')
+    expect(choices).not.toMatch(/requestSave|applyStep|fetch\(/)
+    expect(page).toContain('<ComponentsConflictPanel list={compList} theirs={compConflict.theirs} onUseTheirs={chooseTheirList} onKeepMine={chooseMyList} />')
+  })
+
+  it('the editor is locked while its save waits or runs, while a conflict is open, or until reloaded, with a reason', () => {
+    expect(page).toContain('const compLocked = compPending || compConflict !== null || compNeedsReload')
+    expect(page).toContain('const compPending = isPending(queue, COMPONENTS_KIND)')
+    expect(page).toContain('locked={compLocked} lockedReason={compLockedReason}')
+    expect(page).toMatch(/const compLockedReason = compNeedsReload\s*\? RELOAD_FAILED\s*: compConflict !== null/)
+    const edits = page.slice(page.indexOf('const editComponents'), page.indexOf('const chooseTheirList'))
+    expect(edits).toContain('if (compConflictRef.current || compNeedsReloadRef.current || isPending(qRef.current, COMPONENTS_KIND)) return')
+  })
+
+  it('warns before leaving with an unsaved, waiting, conflicted or not-reloaded list', () => {
+    expect(page).toContain('const compChanged = !sameComponents(compList, compBase)')
+    expect(page).toContain('const unsavedList = compChanged || compPending || compConflict !== null || compNeedsReload')
+  })
+
+  it('Submit is blocked by the list, in the button and again in transition(), with the readiness list above it', () => {
+    expect(page).toContain("if (state.conflictOpen) return 'Resolve the conflict in What is included first.'")
+    expect(page).toContain("if (state.pending || !sameComponents(list, base)) return 'Save What is included first.'")
+    expect(page).toContain("if (findIssues(list).some(i => i.blocks === 'submit')) return 'Fix the items listed above first.'")
+    expect(page).toContain("(kind === 'submit' && (!canSubmit(cur).ok || listBlock() !== null))")
+    expect(page).toContain('readiness={compIssues}')
+    const wf = read(`${DIR}/WorkflowActions.tsx`)
+    expect(wf).toContain('<ReadinessList items={readiness} stage="submit" />')
+    expect(wf.indexOf('<ReadinessList')).toBeLessThan(wf.indexOf('Submit for review'))
+    // Not above Approve yet (a later commit).
+    expect(read(`${DIR}/ReviewActions.tsx`)).not.toContain('ReadinessList')
+  })
+
+  it('the editor is mounted only while editable, the read-only summary only when not', () => {
+    expect(page).toMatch(/\{editable \? \(\s*<ComponentsEditor/)
+    expect(page).toMatch(/\) : \(\s*<ComponentsSummary components=\{doc\.components\} \/>\s*\)\}/)
+    expect(page.match(/<ComponentsEditor\b/g)).toHaveLength(1)
+    expect(page.match(/<ComponentsSummary\b/g)).toHaveLength(1)
+    const summary = read(`${DIR}/ComponentsSummary.tsx`)
+    expect(summary).not.toContain('not available here yet')
+    expect(summary).toContain('This version is read only, so its list is shown as it was saved.')
+  })
+
+  it('an unsaved list is kept on screen when the draft stops being editable', () => {
+    expect(page).toContain("const LIST_NOTICE_KEY = 'what-is-included'")
+    expect(page).toContain("{ key: LIST_NOTICE_KEY, label: 'What is included', text: componentsAsText(compList) }")
+  })
+
+  it('names the save kinds only through the two constants', () => {
+    const code = stripComments(page)
+    expect(code.match(/'components'/g)).toHaveLength(1)
+    expect(code.match(/'fields'/g)).toHaveLength(1)
+    expect(code).toContain("const COMPONENTS_KIND: SaveKind = 'components'")
+    expect(code).toContain("const FIELDS_KIND: SaveKind = 'fields'")
   })
 })
 

@@ -40,7 +40,14 @@ describe('reads only, from the two catalog routes', () => {
     expect(picker).toContain('onChoose(choiceFor(item, null))')
   })
 
-  it('is not mounted anywhere yet (5d wires it)', () => {
+  it('is mounted only in ComponentsEditor.tsx, never in the page or another editor file', () => {
+    const dir = 'components/admin/package-editor'
+    const files = [
+      'app/admin/packages/[id]/versions/[versionId]/page.tsx',
+      ...fs.readdirSync(path.join(process.cwd(), dir)).filter(f => f.endsWith('.tsx') && f !== 'ItemPicker.tsx').map(f => `${dir}/${f}`),
+    ]
+    const mounting = files.filter(f => /<ItemPicker\b/.test(read(f)))
+    expect(mounting).toEqual([`${dir}/ComponentsEditor.tsx`])
     expect(read('app/admin/packages/[id]/versions/[versionId]/page.tsx')).not.toContain('ItemPicker')
   })
 })

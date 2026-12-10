@@ -4,7 +4,7 @@
 // Keep mine needs a second, explicit confirm, and even then only hands the choice to the page: the page rebases
 // the list, and nothing is saved until the admin presses Save components.
 
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   COMPONENTS_CONFLICT, KEEP_MINE_WARNING, USE_THEIRS_NOTE, componentsAsText, type ComponentForm,
 } from '@/lib/admin-package-components'
@@ -23,6 +23,9 @@ interface Props {
 
 export function ComponentsConflictPanel({ list, theirs, onUseTheirs, onKeepMine }: Props) {
   const mineId = useId()
+  // Focus moves to the heading when the panel appears, so keyboard and screen reader users land on the choice.
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { headingRef.current?.focus() }, [])
   const [confirming, setConfirming] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
   const mineText = componentsAsText(list)
@@ -39,7 +42,7 @@ export function ComponentsConflictPanel({ list, theirs, onUseTheirs, onKeepMine 
 
   return (
     <section className="space-y-4 rounded-xl border border-yellow-300/60 bg-[#1a1a1a] p-4 sm:p-6" aria-label="What is included was changed elsewhere">
-      <h2 className="text-xl font-semibold text-yellow-300">What is included was changed somewhere else</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold text-yellow-300">What is included was changed somewhere else</h2>
       <p className={`${BODY} max-w-prose break-words text-white`}>{COMPONENTS_CONFLICT}</p>
 
       <div className={`space-y-2 rounded-lg border ${CARD_BORDER} bg-[#121113] p-4`}>

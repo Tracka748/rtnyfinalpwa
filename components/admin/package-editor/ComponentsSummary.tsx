@@ -10,13 +10,13 @@ const REQUIREMENT: Record<string, string> = {
   optional_off: 'Optional, off by default',
 }
 
-// Read only. Components are never part of a save request from this page.
+// Read only: shown only when the version cannot be edited. The editable list is ComponentsEditor.
 export function ComponentsSummary({ components }: { components: ComponentView[] }) {
   return (
     <section className={`${CARD} space-y-4`} aria-label="What is included">
       <h2 className={H2}>What is included</h2>
       <p className={`${SECONDARY} max-w-prose text-[#7DD8E8]`}>
-        This list is copied from the live version. Editing it is not available here yet, and saving this page never changes it.
+        This version is read only, so its list is shown as it was saved. It can be changed only while the version is a draft.
       </p>
       {components.length === 0 ? (
         <p className={`${BODY} text-[#7DD8E8]`}>Nothing is included yet.</p>

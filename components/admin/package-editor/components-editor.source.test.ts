@@ -17,7 +17,7 @@ const panel = read(PANEL)
 const ready = read(READY)
 const files = [[EDITOR, editor], [PANEL, panel], [READY, ready]] as const
 
-describe('they send nothing and are not mounted yet', () => {
+describe('they send nothing, and the page mounts them', () => {
   it('no fetch, no JSON.stringify, no method, no request body in any of the three files', () => {
     for (const [f, src] of files) {
       const code = stripComments(src)
@@ -26,9 +26,12 @@ describe('they send nothing and are not mounted yet', () => {
     }
   })
 
-  it('the page does not mount them yet (5d commit 2 wires them)', () => {
+  it('the page mounts the editor and the conflict panel once each; ReadinessList sits in WorkflowActions', () => {
     const page = read(PAGE)
-    for (const name of ['ComponentsEditor', 'ComponentsConflictPanel', 'ReadinessList']) expect(page, name).not.toContain(name)
+    expect(page.match(/<ComponentsEditor\b/g)).toHaveLength(1)
+    expect(page.match(/<ComponentsConflictPanel\b/g)).toHaveLength(1)
+    expect(page).not.toContain('<ReadinessList')
+    expect(read(`${DIR}/WorkflowActions.tsx`).match(/<ReadinessList\b/g)).toHaveLength(1)
   })
 
   it('props are named list, items or theirs, never components', () => {
@@ -148,6 +151,22 @@ describe('phones and screen readers', () => {
     for (const id of ['ids.name', 'ids.req', 'ids.qty', 'ids.notes']) expect(editor).toContain(`<label htmlFor={${id}}`)
     expect(editor).toContain('<legend className={LABEL}>Options</legend>')
     expect(editor).toMatch(/<div aria-live="polite">\s*\{status && /)
+  })
+})
+
+describe('focus', () => {
+  it('opening a confirm moves focus to its Cancel; Cancel returns focus to the button that opened it', () => {
+    expect(editor).toContain('if (confirming) cancelRef.current?.focus()')
+    expect(editor).toContain('else if (backToRemove.current) { backToRemove.current = false; removeRef.current?.focus() }')
+    expect(editor).toContain('onClick={() => { backToRemove.current = true; setConfirming(false) }}')
+    expect(editor).toContain('if (confirmEmpty) emptyCancelRef.current?.focus()')
+    expect(editor).toContain('else if (backToSave.current) { backToSave.current = false; saveRef.current?.focus() }')
+    expect(editor).toContain('onClick={() => { backToSave.current = true; setConfirmEmpty(false) }}')
+  })
+
+  it('the conflict panel moves focus to its heading when it appears', () => {
+    expect(panel).toContain('useEffect(() => { headingRef.current?.focus() }, [])')
+    expect(panel).toContain('<h2 ref={headingRef} tabIndex={-1}')
   })
 })
 

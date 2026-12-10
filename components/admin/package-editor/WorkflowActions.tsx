@@ -1,7 +1,9 @@
 'use client'
 
+import type { Issue } from '@/lib/admin-package-components'
 import { BODY } from '@/components/admin/requests/ui'
 import { BTN_OUTLINE, BTN_PRIMARY, CARD, ERR, H2, HINT } from './fields'
+import { ReadinessList } from './ReadinessList'
 
 interface Props {
   status: string
@@ -9,17 +11,20 @@ interface Props {
   canSubmit: { ok: boolean; reason: string | null }
   busy: 'submit' | 'withdraw' | null
   message: { text: string; error: boolean } | null
+  /** findIssues for the list being edited: what still blocks Submit and Approve, shown above Submit. */
+  readiness: Issue[]
   onSubmit: () => void
   onWithdraw: () => void
 }
 
-export function WorkflowActions({ status, editable, canSubmit, busy, message, onSubmit, onWithdraw }: Props) {
+export function WorkflowActions({ status, editable, canSubmit, busy, message, readiness, onSubmit, onWithdraw }: Props) {
   return (
     <section className={`${CARD} space-y-4`} aria-label="Review">
       <h2 className={H2}>Review</h2>
 
       {editable && (
         <div className="space-y-2">
+          <ReadinessList items={readiness} stage="submit" />
           <p className={HINT}>
             Submit sends this draft to be reviewed. It does not go live until an admin approves it.
           </p>

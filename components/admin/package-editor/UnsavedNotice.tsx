@@ -1,13 +1,14 @@
 'use client'
 
-import type { FieldKey } from '@/lib/admin-package-editor'
 import { BODY, CARD_BORDER, SECONDARY } from '@/components/admin/requests/ui'
 
 interface Props {
-  items: { key: FieldKey; label: string; text: string }[]
+  /** A field key, or the page's key for the unsaved list. */
+  items: { key: string; label: string; text: string }[]
 }
 
-// Shown when a draft stopped being editable while there was unsaved text. The text stays here, selectable, so it can be copied.
+// Shown when a draft stopped being editable while there was unsaved text or an unsaved list. The text stays here,
+// selectable, so it can be copied.
 export function UnsavedNotice({ items }: Props) {
   if (items.length === 0) return null
   return (
