@@ -117,7 +117,7 @@ describe('findIssues', () => {
 
   it('blocks a save on the database limits', () => {
     const b = base()
-    expect(msgs(updateComponent(b, U(10), { slot_label: '  ' }), 'save')).toContain('Give this component a name.')
+    expect(msgs(updateComponent(b, U(10), { slot_label: '  ' }), 'save')).toContain('Give this package item a name.')
     expect(msgs(updateComponent(b, U(10), { slot_label: 'x'.repeat(81) }), 'save')).toContain('The name can be at most 80 characters.')
     expect(blocksSave(issuesOf(updateComponent(b, U(10), { slot_label: 'x'.repeat(80) })))).toEqual([])
     for (const q of ['0', '100', '1.5', '', 'abc', '-1']) {
@@ -131,17 +131,17 @@ describe('findIssues', () => {
   it('blocks a save for more than 30 components, more than 10 options, two defaults, and a missing item', () => {
     let many: ComponentForm[] = []
     for (let i = 0; i < 31; i++) many.push({ key: `k${i}`, id: null, slot_label: 'x', requirement: 'required', quantity: '1', notes: '', options: [] })
-    expect(msgs(many, 'save')).toContain('A package can have at most 30 components.')
+    expect(msgs(many, 'save')).toContain('A package can have at most 30 package items.')
 
     let ten = addComponent([], 'c')
     for (let i = 0; i < 11; i++) {
       const opt = { key: `o${i}`, id: null, is_default: i === 0, ...choice() }
       ten = ten.map(c => ({ ...c, options: [...c.options, opt] }))
     }
-    expect(msgs(ten, 'save')).toContain('A component can have at most 10 options.')
+    expect(msgs(ten, 'save')).toContain('A package item can have at most 10 items and vendors.')
 
     const twoDefaults = base().map(c => (c.id === U(10) ? { ...c, options: c.options.map(o => ({ ...o, is_default: true })) } : c))
-    expect(msgs(twoDefaults, 'save')).toContain('Only one option can be the default.')
+    expect(msgs(twoDefaults, 'save')).toContain('Only one item and vendor can be the default.')
 
     const noItem = updateComponent(base(), U(10), {}).map(c => (c.id === U(10) ? { ...c, options: [{ ...c.options[0], catalog_item_id: '' }] } : c))
     expect(msgs(noItem, 'save')).toContain('Choose an item.')
@@ -166,7 +166,7 @@ describe('findIssues', () => {
       'This item is not active, so the draft cannot be approved.',
       'This vendor service is not an approved fulfilment of the item, so the draft cannot be approved.',
       'This vendor service is not active, so the draft cannot be approved.',
-      'Promotional services cannot be package components.',
+      'Promotional services cannot be package items.',
     ])
     expect(blocksSave(issuesOf(bad))).toEqual([])
   })
@@ -188,7 +188,7 @@ describe('findIssues', () => {
   it('readinessMessages lists what blocks submit or approve, once each', () => {
     const list = addComponent(addComponent(base(), 'a'), 'b').map(c => (c.key === 'a' || c.key === 'b' ? { ...c, slot_label: c.key } : c))
     const r = readinessMessages(findIssues(list))
-    expect(r).toEqual(['Add at least one option. Every component needs one before the draft can be submitted.'])
+    expect(r).toEqual(['Add at least one item and vendor. Every package item needs one before the draft can be submitted.'])
   })
 })
 
@@ -249,7 +249,7 @@ describe('buildComponentsBody', () => {
 
   it('refuses a list the database would reject, with the first message', () => {
     const r = buildComponentsBody(updateComponent(base(), U(10), { slot_label: '' }), 1)
-    expect(r).toEqual({ ok: false, reason: 'invalid', error: 'Give this component a name.' })
+    expect(r).toEqual({ ok: false, reason: 'invalid', error: 'Give this package item a name.' })
     expect(buildComponentsBody(updateComponent(base(), U(10), { quantity: '0' }), 1).ok).toBe(false)
   })
 
@@ -285,7 +285,7 @@ describe('summarizeChanges', () => {
     cur = removeOption(cur, U(10), U(21))
     const s = summarizeChanges(base(), cur)
     expect(s).toMatchObject({ optionsAdded: 1, optionsRemoved: 1 })
-    expect(s.text).toBe('2 changed, 1 option added, 1 option removed')
+    expect(s.text).toBe('2 changed, 1 item and vendor added, 1 item and vendor removed')
   })
   it('a changed default or vendor counts as a change to that component', () => {
     expect(summarizeChanges(base(), setDefaultOption(base(), U(10), U(21))).changedComponents).toBe(1)
@@ -302,7 +302,7 @@ describe('conflicts', () => {
       '   - Chocolate cake · No vendor chosen yet',
       '2. Music (Optional, on by default)',
     ].join('\n'))
-    expect(componentsAsText([])).toBe('(no components)')
+    expect(componentsAsText([])).toBe('(no package items)')
   })
 
   it('Keep mine drops ids the server no longer has, and keeps the ones it still has', () => {

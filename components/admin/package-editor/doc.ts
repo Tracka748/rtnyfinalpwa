@@ -4,7 +4,7 @@
 import { FIELD_KEYS, FIELD_LABELS, pricingKey, type FieldKey, type FormState } from '@/lib/admin-package-editor'
 
 export const EDITOR_EXPLAINER =
-  '"Edit" on a live package creates a new draft. It does not change the live page: customers keep seeing the live version until an admin approves this draft. Reservations already made keep the snapshot they were made with.'
+  '"Start a new draft" on a live package creates a new draft. It does not change the live page: customers keep seeing the live version until an admin approves this draft. Reservations already made keep the snapshot they were made with.'
 
 export const STATUS_LABEL: Record<string, string> = {
   draft: 'Draft',

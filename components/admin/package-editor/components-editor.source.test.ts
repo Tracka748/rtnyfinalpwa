@@ -82,13 +82,13 @@ describe('the editor', () => {
     const card = editor.slice(editor.indexOf('function ComponentCard'), editor.indexOf('function OptionRow'))
     expect(card).toContain('onClick={() => setConfirming(true)}')
     expect(card).toContain('onClick={() => { setConfirming(false); onRemove() }}')
-    expect(card).toContain('This happens when you save components.')
+    expect(card).toContain('This happens when you save package items.')
     expect(card.match(/onRemove\(\)/g)).toHaveLength(1)
   })
 
   it('Save components shows the change summary and is disabled when locked, unchanged or blocked', () => {
-    expect(editor).toContain("summary.hasChanges ? `Save components (${summary.text})` : 'Save components'")
-    expect(editor).toContain("saving ? 'Saving components…'")
+    expect(editor).toContain("summary.hasChanges ? `Save package items (${summary.text})` : 'Save package items'")
+    expect(editor).toContain("saving ? 'Saving package items…'")
     expect(editor).toContain('const summary = useMemo(() => summarizeChanges(base, list), [base, list])')
     expect(editor).toContain('const canSave = !locked && summary.hasChanges && saveBlock.length === 0')
     expect(editor).toContain('disabled={!canSave} onClick={save}')
@@ -125,7 +125,9 @@ describe('phones and screen readers', () => {
     ]) expect(editor, label).toContain(label)
     // Two move pairs (component and option), each labelled.
     expect(editor.match(/aria-label=\{`Move \$\{name\} (?:up|down)`\}/g)).toHaveLength(4)
-    expect(editor).toContain('const optionName = (o: OptionForm): string => `${o.item_name}, ${o.service_title ?? \'no vendor\'}`')
+    expect(editor).toContain('const optionName = (o: OptionForm): string => `item and vendor ${o.item_name}, ${o.service_title ?? \'no vendor\'}`')
+    expect(editor).toContain("const componentAria = (c: ComponentForm): string => (c.slot_label.trim() ? `package item ${c.slot_label.trim()}` : 'this package item')")
+    expect(editor).toContain('  const name = componentAria(c)\n')
   })
 
   it('action rows wrap, and the arrow buttons are at least 44px wide as well as tall', () => {
@@ -149,7 +151,7 @@ describe('phones and screen readers', () => {
 
   it('every field has a label; the save result is a polite live region', () => {
     for (const id of ['ids.name', 'ids.req', 'ids.qty', 'ids.notes']) expect(editor).toContain(`<label htmlFor={${id}}`)
-    expect(editor).toContain('<legend className={LABEL}>Options</legend>')
+    expect(editor).toContain('<legend className={LABEL}>Items and vendors</legend>')
     expect(editor).toMatch(/<div aria-live="polite">\s*\{status && /)
   })
 })

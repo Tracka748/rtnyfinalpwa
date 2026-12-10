@@ -202,12 +202,12 @@ const canonNum = (s: string): string => {
 /** Every problem and warning in the list. Limits are the database's: 30 components, 80-character names, 1 to 99, 500, 10 options. */
 export function findIssues(list: readonly ComponentForm[]): Issue[] {
   const out: Issue[] = []
-  if (list.length > LIMITS.components) out.push(issue(null, null, 'list', 'save', `A package can have at most ${LIMITS.components} components.`))
-  if (list.length === 0) out.push(issue(null, null, 'list', 'submit', 'A package needs at least one component before it can be submitted.'))
+  if (list.length > LIMITS.components) out.push(issue(null, null, 'list', 'save', `A package can have at most ${LIMITS.components} package items.`))
+  if (list.length === 0) out.push(issue(null, null, 'list', 'submit', 'A package needs at least one package item before it can be submitted.'))
 
   for (const c of list) {
     const label = c.slot_label.trim()
-    if (!label) out.push(issue(c.key, null, 'slot_label', 'save', 'Give this component a name.'))
+    if (!label) out.push(issue(c.key, null, 'slot_label', 'save', 'Give this package item a name.'))
     else if (label.length > LIMITS.label) out.push(issue(c.key, null, 'slot_label', 'save', `The name can be at most ${LIMITS.label} characters.`))
 
     const q = c.quantity.trim()
@@ -216,13 +216,13 @@ export function findIssues(list: readonly ComponentForm[]): Issue[] {
     }
     if (c.notes.trim().length > LIMITS.notes) out.push(issue(c.key, null, 'notes', 'save', `Notes can be at most ${LIMITS.notes} characters.`))
 
-    if (c.options.length > LIMITS.options) out.push(issue(c.key, null, 'options', 'save', `A component can have at most ${LIMITS.options} options.`))
+    if (c.options.length > LIMITS.options) out.push(issue(c.key, null, 'options', 'save', `A package item can have at most ${LIMITS.options} items and vendors.`))
     if (c.options.length === 0) {
-      out.push(issue(c.key, null, 'options', 'submit', 'Add at least one option. Every component needs one before the draft can be submitted.'))
+      out.push(issue(c.key, null, 'options', 'submit', 'Add at least one item and vendor. Every package item needs one before the draft can be submitted.'))
     } else {
       const defaults = c.options.filter(o => o.is_default).length
-      if (defaults === 0) out.push(issue(c.key, null, 'default', 'submit', 'Choose a default option. Every component needs exactly one.'))
-      if (defaults > 1) out.push(issue(c.key, null, 'default', 'save', 'Only one option can be the default.'))
+      if (defaults === 0) out.push(issue(c.key, null, 'default', 'submit', 'Choose a default item and vendor. Every package item needs exactly one.'))
+      if (defaults > 1) out.push(issue(c.key, null, 'default', 'save', 'Only one item and vendor can be the default.'))
     }
 
     const seen = new Set<string>()
@@ -240,12 +240,12 @@ export function findIssues(list: readonly ComponentForm[]): Issue[] {
         if (o.link_status !== 'approved') out.push(issue(c.key, o.key, 'service', 'approve', 'This vendor service is not an approved fulfilment of the item, so the draft cannot be approved.'))
         if (o.service_status !== 'active') out.push(issue(c.key, o.key, 'service', 'approve', 'This vendor service is not active, so the draft cannot be approved.'))
         if (o.pricing_model === 'bogo' || o.pricing_model === 'perk') {
-          out.push(issue(c.key, o.key, 'service', 'approve', 'Promotional services cannot be package components.'))
+          out.push(issue(c.key, o.key, 'service', 'approve', 'Promotional services cannot be package items.'))
         }
       }
 
       const pair = `${o.catalog_item_id}:${o.service_id ?? ''}`
-      if (seen.has(pair)) out.push(issue(c.key, o.key, 'duplicate', null, 'This choice is already listed in this component.'))
+      if (seen.has(pair)) out.push(issue(c.key, o.key, 'duplicate', null, 'This choice is already listed in this package item.'))
       seen.add(pair)
     }
   }
@@ -275,7 +275,7 @@ export interface ComponentsComponentBody {
 export interface ComponentsBody { expected_revision: number; components: ComponentsComponentBody[] }
 
 export const EMPTY_CONFIRM =
-  'This removes every component from the draft. A draft with no components cannot be submitted. Confirm to continue.'
+  'This removes every package item from the draft. A draft with no package items cannot be submitted. Confirm to continue.'
 
 export type BuildResult =
   | { ok: true; body: ComponentsBody }
@@ -332,7 +332,7 @@ function componentChanged(b: ComponentForm, c: ComponentForm): boolean {
   return b.options.length !== c.options.length || b.options.some((o, i) => optionSig(o) !== optionSig(c.options[i]))
 }
 
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+const itemsAndVendors = (n: number): string => `${n} ${n === 1 ? 'item and vendor' : 'items and vendors'}`
 
 /** "2 added, 1 removed, 1 changed, order changed" for the Save components button. base is the list as last loaded. */
 export function summarizeChanges(base: readonly ComponentForm[], current: readonly ComponentForm[]): ChangeSummary {
@@ -364,8 +364,8 @@ export function summarizeChanges(base: readonly ComponentForm[], current: readon
   if (removed) parts.push(`${removed} removed`)
   if (changed) parts.push(`${changed} changed`)
   if (reordered) parts.push('order changed')
-  if (optionsAdded) parts.push(`${plural(optionsAdded, 'option')} added`)
-  if (optionsRemoved) parts.push(`${plural(optionsRemoved, 'option')} removed`)
+  if (optionsAdded) parts.push(`${itemsAndVendors(optionsAdded)} added`)
+  if (optionsRemoved) parts.push(`${itemsAndVendors(optionsRemoved)} removed`)
 
   return {
     addedComponents: added, removedComponents: removed, changedComponents: changed, reordered, optionsAdded, optionsRemoved,
@@ -413,13 +413,13 @@ export function componentsAfterRefetch(
 // ---------------------------------------------------------------- conflicts
 
 export const USE_THEIRS_NOTE =
-  'Use theirs discards your unsaved component changes. Copy your list first if you want to keep it.'
+  'Use theirs discards your unsaved package item changes. Copy your list first if you want to keep it.'
 export const KEEP_MINE_WARNING =
-  'Keep mine replaces the components saved by the other person with your list. Their changes to components will be lost.'
+  'Keep mine replaces the package items saved by the other person with your list. Their changes to package items will be lost.'
 
 /** The unsaved list as plain text, so it can be selected and copied while a conflict is shown. */
 export function componentsAsText(list: readonly ComponentForm[]): string {
-  if (list.length === 0) return '(no components)'
+  if (list.length === 0) return '(no package items)'
   return list.map((c, i) => {
     const head = `${i + 1}. ${c.slot_label.trim() || '(no name)'} (${REQUIREMENT_LABEL[c.requirement]}${canonNum(c.quantity) !== '1' ? `, ×${c.quantity.trim()}` : ''})`
     const lines = [head]
@@ -455,7 +455,7 @@ export const takeTheirs = (theirs: readonly ComponentForm[]): ComponentForm[] =>
 // ---------------------------------------------------------------- errors
 
 export const COMPONENTS_GENERIC = 'Something went wrong. Try again.'
-export const COMPONENTS_CONFLICT = 'The components were changed somewhere else. Your list is kept below.'
+export const COMPONENTS_CONFLICT = 'The package items were changed somewhere else. Your list is kept below.'
 
 /** status null means the request never reached the server. Fixed text, except a short server message on 400. */
 export function componentsError(status: number | null, body: unknown): string {

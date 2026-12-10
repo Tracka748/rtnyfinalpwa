@@ -39,8 +39,10 @@ type PickerState = { mode: 'add'; componentKey: string } | { mode: 'change'; com
 const WARN = `${SECONDARY} break-words text-yellow-300`
 const ROW_ACTIONS = 'flex flex-wrap gap-2'
 const isRequirement = (v: string): v is Requirement => (REQUIREMENTS as readonly string[]).includes(v)
-const componentName = (c: ComponentForm): string => c.slot_label.trim() || 'this component'
-const optionName = (o: OptionForm): string => `${o.item_name}, ${o.service_title ?? 'no vendor'}`
+const componentName = (c: ComponentForm): string => c.slot_label.trim() || 'this package item'
+// Screen reader names for the move, change and remove buttons, in the words the admin sees.
+const componentAria = (c: ComponentForm): string => (c.slot_label.trim() ? `package item ${c.slot_label.trim()}` : 'this package item')
+const optionName = (o: OptionForm): string => `item and vendor ${o.item_name}, ${o.service_title ?? 'no vendor'}`
 
 function IssueList({ items, id }: { items: Issue[]; id?: string }) {
   if (items.length === 0) return null
@@ -133,7 +135,7 @@ export function ComponentsEditor({ list, base, locked, lockedReason, saving, sta
     ? ''
     : pickerOption
       ? `Change ${pickerOption.item_name} in ${componentName(pickerComponent)}`
-      : `Add an option to ${componentName(pickerComponent)}`
+      : `Add an item and vendor to ${componentName(pickerComponent)}`
 
   const saveReasonId = `${uid}-save-reason`
   const saveReason = summary.hasChanges && saveBlock.length > 0 ? `Fix this first: ${saveBlock[0].message}` : null
@@ -143,8 +145,8 @@ export function ComponentsEditor({ list, base, locked, lockedReason, saving, sta
     <section className={`${CARD} space-y-4`} aria-label="What is included">
       <h2 ref={headingRef} tabIndex={-1} className={H2}>What is included</h2>
       <p className={`${SECONDARY} max-w-prose break-words text-[#7DD8E8]`}>
-        Each component is one thing the package includes, with the options a customer can choose from. Changes here are
-        saved only when you press Save components, separately from the text above.
+        Each package item is one thing the package includes, with the items and vendors a customer can choose from. Changes
+        here are saved only when you press Save package items, separately from the text above.
       </p>
 
       {locked && lockedReason && <p className={WARN}>{lockedReason}</p>}
@@ -152,7 +154,7 @@ export function ComponentsEditor({ list, base, locked, lockedReason, saving, sta
       <IssueList items={listIssues} />
 
       {list.length === 0 ? (
-        <p className={`${BODY} text-[#7DD8E8]`}>Nothing is included yet. Add a component to start.</p>
+        <p className={`${BODY} text-[#7DD8E8]`}>Nothing is included yet. Add a package item to start.</p>
       ) : (
         <ol className="space-y-4">
           {list.map((c, index) => (
@@ -169,9 +171,9 @@ export function ComponentsEditor({ list, base, locked, lockedReason, saving, sta
 
       <div className="space-y-2">
         <button type="button" className={BTN_OUTLINE} disabled={locked || !canAddComponent(list)} onClick={add}>
-          Add component
+          Add package item
         </button>
-        {!canAddComponent(list) && <p className={HINT}>A package can have at most {LIMITS.components} components.</p>}
+        {!canAddComponent(list) && <p className={HINT}>A package can have at most {LIMITS.components} package items.</p>}
       </div>
 
       <div className={`space-y-3 border-t ${CARD_BORDER} pt-4`}>
@@ -183,7 +185,7 @@ export function ComponentsEditor({ list, base, locked, lockedReason, saving, sta
                 type="button" className={BTN_OUTLINE} disabled={locked}
                 onClick={() => { setConfirmEmpty(false); onSave(true) }}
               >
-                Remove all components
+                Remove all package items
               </button>
               <button
                 type="button" className={BTN_OUTLINE} ref={emptyCancelRef}
@@ -199,7 +201,7 @@ export function ComponentsEditor({ list, base, locked, lockedReason, saving, sta
               type="button" className={BTN_PRIMARY} ref={saveRef} disabled={!canSave} onClick={save}
               aria-describedby={saveReason ? saveReasonId : undefined}
             >
-              {saving ? 'Saving components…' : summary.hasChanges ? `Save components (${summary.text})` : 'Save components'}
+              {saving ? 'Saving package items…' : summary.hasChanges ? `Save package items (${summary.text})` : 'Save package items'}
             </button>
             {saveReason && <p id={saveReasonId} className={ERR}>{saveReason}</p>}
           </div>
@@ -238,7 +240,7 @@ function ComponentCard({ item: c, idBase, index, count, issues, locked, apply, o
     if (confirming) cancelRef.current?.focus()
     else if (backToRemove.current) { backToRemove.current = false; removeRef.current?.focus() }
   }, [confirming])
-  const name = componentName(c)
+  const name = componentAria(c)
   const own = issuesFor(issues, c.key)
   const on = (fields: IssueField[]) => own.filter(i => fields.includes(i.field))
   const ids = { name: `${idBase}-name`, req: `${idBase}-req`, qty: `${idBase}-qty`, notes: `${idBase}-notes` }
@@ -257,7 +259,7 @@ function ComponentCard({ item: c, idBase, index, count, issues, locked, apply, o
     <li className={`space-y-4 rounded-lg border ${CARD_BORDER} bg-[#121113] p-4`}>
       <div className="space-y-3">
         <h3 className={`break-words ${BODY} font-semibold text-white`}>
-          {index + 1}. {c.slot_label.trim() || 'New component'}
+          {index + 1}. {c.slot_label.trim() || 'New package item'}
         </h3>
         <div className={ROW_ACTIONS}>
           <button
@@ -284,9 +286,9 @@ function ComponentCard({ item: c, idBase, index, count, issues, locked, apply, o
         {confirming && (
           <div className="space-y-3">
             <p className={WARN}>
-              Remove {c.slot_label.trim() ? `“${c.slot_label.trim()}”` : 'this component'}
-              {c.options.length > 0 ? ` and its ${c.options.length === 1 ? 'option' : `${c.options.length} options`}` : ''}?
-              {' '}This happens when you save components.
+              Remove {c.slot_label.trim() ? `“${c.slot_label.trim()}”` : 'this package item'}
+              {c.options.length > 0 ? ` and its ${c.options.length === 1 ? 'item and vendor' : `${c.options.length} items and vendors`}` : ''}?
+              {' '}This happens when you save package items.
             </p>
             <div className={ROW_ACTIONS}>
               <button type="button" className={BTN_OUTLINE} disabled={locked} onClick={() => { setConfirming(false); onRemove() }}>
@@ -347,7 +349,7 @@ function ComponentCard({ item: c, idBase, index, count, issues, locked, apply, o
       </div>
 
       <fieldset className="min-w-0 space-y-3">
-        <legend className={LABEL}>Options</legend>
+        <legend className={LABEL}>Items and vendors</legend>
         <p className={HINT}>Customers choose one of these. The selected one is the default.</p>
         <IssueList items={optionIssues} />
 
@@ -367,9 +369,9 @@ function ComponentCard({ item: c, idBase, index, count, issues, locked, apply, o
         )}
 
         <button type="button" className={BTN_OUTLINE} disabled={locked || !canAddOption(c)} onClick={onAddOption}>
-          Add option
+          Add item and vendor
         </button>
-        {!canAddOption(c) && <p className={HINT}>A component can have at most {LIMITS.options} options.</p>}
+        {!canAddOption(c) && <p className={HINT}>A package item can have at most {LIMITS.options} items and vendors.</p>}
       </fieldset>
     </li>
   )

@@ -428,7 +428,7 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
     if (!c) return
     setLists(rebaseMine(compCurrentRef.current, c.theirs), c.theirs)
     setCompConflict(null)
-    setCompStatus({ text: 'Your list is kept but not saved. Press Save components to replace theirs.', error: false })
+    setCompStatus({ text: 'Your list is kept but not saved. Press Save package items to replace theirs.', error: false })
   }
 
   // Reload list, after a save whose reload failed. It replaces only the list, its base and the doc. It never
