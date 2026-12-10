@@ -44,12 +44,16 @@ describe('no components in any request', () => {
       expect(stripComments(read(f)), f).not.toMatch(/\bcomponents\s*:/)
     }
     expect(stripComments(page)).not.toMatch(/\bcomponents\s*:/)
-    // Only the summary and the page's read-only hand-off mention them.
+    // Only the page's read-only hand-off, the read-only summary, doc.ts, and the two components editor files mention them.
+    // The editor and its conflict panel only edit a list they are given (their props are list, base, theirs) and send nothing:
+    // components-editor.source.test.ts checks that. ReadinessList.tsx never uses the word.
     // Import paths are not request keys: '@/components/...' and the pure module '@/lib/admin-package-components' are ignored.
     const mentions = codeFiles.filter(f => /components/i.test(
       stripComments(read(f)).replace(/@\/components\//g, '').replace(/components\/admin/g, '').replace(/@\/lib\/admin-package-components/g, '')
     ))
-    expect(mentions.sort()).toEqual([PAGE, `${DIR}/ComponentsSummary.tsx`, `${DIR}/doc.ts`].sort())
+    expect(mentions.sort()).toEqual([
+      PAGE, `${DIR}/ComponentsConflictPanel.tsx`, `${DIR}/ComponentsEditor.tsx`, `${DIR}/ComponentsSummary.tsx`, `${DIR}/doc.ts`,
+    ].sort())
   })
 
   it('ComponentsSummary.tsx only declares and destructures its read-only prop, and sends nothing', () => {
