@@ -23,6 +23,21 @@ export function RoutingSection({ routing, onSave }: Props) {
   const cu = routing.current_curator
   const changed = category !== (routing.category_id ?? '') || curator !== (routing.curator_id ?? '')
 
+  // What is saved, in the words the selects use, so the admin can tell it apart from what is chosen.
+  const savedCategory = routing.category_id === null
+    ? null
+    : cc
+      ? (cc.active ? cc.label : `${cc.label} (not active)`)
+      : routing.categories.find(c => c.id === routing.category_id)?.label ?? 'a category that is no longer listed'
+  const savedCurator = routing.curator_id === null
+    ? null
+    : cu
+      ? (cu.eligible ? cu.name : `${cu.name} (no longer eligible)`)
+      : routing.coordinators.find(c => c.id === routing.curator_id)?.name ?? 'a person who is no longer listed'
+  const categoryPending = category !== (routing.category_id ?? '')
+  const curatorPending = curator !== (routing.curator_id ?? '')
+  const describe = (base: string, pending: boolean) => (pending ? `${base}-saved ${base}-pending` : `${base}-saved`)
+
   async function save() {
     if (busy || !changed) return
     const patch: { category_id?: string | null; curator_id?: string | null } = {}
@@ -45,11 +60,18 @@ export function RoutingSection({ routing, onSave }: Props) {
 
       <div className="space-y-2">
         <label htmlFor={ids.cat} className={LABEL}>Category</label>
-        <select id={ids.cat} value={category} onChange={e => setCategory(e.target.value)} className={FIELD}>
-          <option value="">No category</option>
+        <select
+          id={ids.cat} value={category} onChange={e => setCategory(e.target.value)}
+          aria-describedby={describe(ids.cat, categoryPending)} className={FIELD}
+        >
+          <option value="">Not set</option>
           {routing.categories.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
           {cc && !cc.active && <option value={cc.id}>{cc.label} (not active)</option>}
         </select>
+        <p id={`${ids.cat}-saved`} className={HINT}>Saved: {savedCategory ?? 'not set'}</p>
+        {categoryPending && (
+          <p id={`${ids.cat}-pending`} className={`${SECONDARY} break-words text-yellow-300`}>Not saved yet. Press Save routing.</p>
+        )}
         {cc && !cc.active && (
           <p className={`${SECONDARY} break-words text-yellow-300`}>
             The current category “{cc.label}” is not active. Choose another one, or clear it.
@@ -59,11 +81,18 @@ export function RoutingSection({ routing, onSave }: Props) {
 
       <div className="space-y-2">
         <label htmlFor={ids.cur} className={LABEL}>Curator</label>
-        <select id={ids.cur} value={curator} onChange={e => setCurator(e.target.value)} className={FIELD}>
-          <option value="">No curator</option>
+        <select
+          id={ids.cur} value={curator} onChange={e => setCurator(e.target.value)}
+          aria-describedby={describe(ids.cur, curatorPending)} className={FIELD}
+        >
+          <option value="">Not set</option>
           {routing.coordinators.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           {cu && !cu.eligible && <option value={cu.id}>{cu.name} (no longer eligible)</option>}
         </select>
+        <p id={`${ids.cur}-saved`} className={HINT}>Saved: {savedCurator ?? 'not set'}</p>
+        {curatorPending && (
+          <p id={`${ids.cur}-pending`} className={`${SECONDARY} break-words text-yellow-300`}>Not saved yet. Press Save routing.</p>
+        )}
         {cu && !cu.eligible && (
           <p className={`${SECONDARY} break-words text-yellow-300`}>
             {cu.name} can no longer manage requests, so they are not told. Choose another curator, or clear it.
