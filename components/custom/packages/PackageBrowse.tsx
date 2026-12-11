@@ -53,10 +53,22 @@ export function PackageBrowse({ initial }: { initial: Page }) {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6">
-      <h1 className="font-header text-3xl font-bold text-[#F9FDFF]">Curated Packages</h1>
-      <p className="font-sans mt-1 text-sm text-[#a8a8a8]">
-        Hand-built celebrations for Rochester. Pick one, reserve it, or make it your own.
-      </p>
+      <h1 className="font-header break-words text-3xl font-bold text-[#F9FDFF]">Theme Packages</h1>
+      <section aria-labelledby="packages-intro-heading" className="mt-3 max-w-prose">
+        <h2 id="packages-intro-heading" className="font-header break-words text-xl font-bold text-[#F9FDFF]">
+          RocTicketNy Themes
+        </h2>
+        <p className="font-sans mt-2 break-words text-base leading-relaxed text-[#a8a8a8]">
+          Brought to you by local curators and available as ready-to-book packages.
+        </p>
+        <p className="font-sans mt-2 break-words text-base leading-relaxed text-[#a8a8a8]">
+          Whether you’re dreaming of a 90s throwback, a classic Black &amp; White affair, a Casino Night, or something
+          entirely different, discover themed celebrations with the services and details already brought together.
+        </p>
+        <p className="font-header mt-3 break-words text-xl font-bold text-[#F9FDFF]">
+          Your theme. Your celebration. An easier way to bring it all together.
+        </p>
+      </section>
 
       {packages.length === 0 ? (
         <div className="mt-10 rounded-xl border border-white/10 bg-[#1a1a1a] p-8 text-center">

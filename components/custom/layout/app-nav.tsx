@@ -194,7 +194,7 @@ export function AppNav() {
                   : "text-[#F9FDFF] hover:text-[#59FFA0]"
               }`}
             >
-              Packages
+              Theme Packages
             </Link>
 
             {/* Conditional Links based on Auth State */}
@@ -337,7 +337,7 @@ export function AppNav() {
                   : "text-[#F9FDFF] hover:bg-[#1A1A1A]"
               }`}
             >
-              Packages
+              Theme Packages
             </Link>
 
             {!loading && (

@@ -7,8 +7,8 @@ import { listLiveCards } from '@/lib/theme-package-public-api'
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
-  title: 'Curated Packages | RTNY',
-  description: 'Hand-built celebration packages for Rochester. Pick one, reserve it, or make it your own.',
+  title: 'Theme Packages | RTNY',
+  description: 'Brought to you by local curators and available as ready-to-book packages.',
 }
 
 export default async function PackagesPage() {
