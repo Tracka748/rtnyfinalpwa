@@ -53,22 +53,31 @@ export function PackageBrowse({ initial }: { initial: Page }) {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6">
-      <h1 className="font-header break-words text-3xl font-bold text-[#F9FDFF]">Theme Packages</h1>
-      <section aria-labelledby="packages-intro-heading" className="mt-3 max-w-prose">
-        <h2 id="packages-intro-heading" className="font-header break-words text-xl font-bold text-[#F9FDFF]">
-          RocTicketNy Themes
-        </h2>
-        <p className="font-sans mt-2 break-words text-base leading-relaxed text-[#a8a8a8]">
-          Brought to you by local curators and available as ready-to-book packages.
-        </p>
-        <p className="font-sans mt-2 break-words text-base leading-relaxed text-[#a8a8a8]">
-          Whether you’re dreaming of a 90s throwback, a classic Black &amp; White affair, a Casino Night, or something
-          entirely different, discover themed celebrations with the services and details already brought together.
-        </p>
-        <p className="font-header mt-3 break-words text-xl font-bold text-[#F9FDFF]">
-          Your theme. Your celebration. An easier way to bring it all together.
-        </p>
-      </section>
+      <div className="max-w-prose">
+        <h1 className="font-header break-words text-4xl font-bold">
+          <span className="text-[#F9FDFF]">Theme</span> <span className="text-[#59FFA0]">Packages</span>
+        </h1>
+        <div aria-hidden="true" className="mt-3 h-[2px] w-full bg-gradient-to-r from-[#1AC8ED] to-transparent" />
+        <section aria-labelledby="packages-intro-heading" className="mt-4">
+          <h2 id="packages-intro-heading" className="font-header break-words text-xl font-black text-[#F9FDFF]">
+            <span className="text-[#1AC8ED]">Roc</span><span className="text-[#F9FDFF]">Ticket</span><span className="text-[#59FFA0]">Ny</span> Themes
+          </h2>
+          <p className="font-sans mt-2 break-words text-base leading-relaxed text-[#D4D4D4]">
+            Brought to you by <span className="font-semibold text-[#59FFA0]">local curators</span> and available as{' '}
+            <span className="font-semibold text-[#59FFA0]">ready-to-book</span> packages.
+          </p>
+          <p className="font-sans mt-3 break-words border-l-[3px] border-[#59FFA0] pl-4 text-base leading-relaxed text-[#D4D4D4]">
+            Whether you’re dreaming of a <span className="font-bold text-[#F9FDFF]">90s throwback</span>, a classic{' '}
+            <span className="font-bold text-[#F9FDFF]">Black &amp; White</span> affair, a{' '}
+            <span className="font-bold text-[#1AC8ED]">Casino Night</span>, or something entirely different, discover
+            themed celebrations with the services and details already brought together.
+          </p>
+          <p className="font-header mt-4 break-words text-xl">
+            <span className="font-bold text-[#F9FDFF]">Your theme. Your celebration.</span>{' '}
+            <span className="block font-bold italic text-[#59FFA0]">An easier way to bring it all together.</span>
+          </p>
+        </section>
+      </div>
 
       {packages.length === 0 ? (
         <div className="mt-10 rounded-xl border border-white/10 bg-[#1a1a1a] p-8 text-center">
