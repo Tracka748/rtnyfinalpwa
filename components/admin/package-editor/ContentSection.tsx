@@ -1,6 +1,7 @@
 'use client'
 
 import type { FormState, HeldField } from '@/lib/admin-package-editor'
+import { CoverImageField } from './CoverImageField'
 import { TextField } from './Field'
 import { CARD, H2, heldMessage } from './fields'
 
@@ -9,9 +10,12 @@ interface Props {
   held: readonly HeldField[]
   disabled: boolean
   onChange: (patch: Partial<FormState>) => void
+  /** The cover image upload route for this version. */
+  coverUploadPath: string
+  onCoverUploadingChange: (uploading: boolean) => void
 }
 
-export function ContentSection({ form, held, disabled, onChange }: Props) {
+export function ContentSection({ form, held, disabled, onChange, coverUploadPath, onCoverUploadingChange }: Props) {
   return (
     <section className={`${CARD} space-y-4`} aria-label="Content">
       <h2 className={H2}>Content</h2>
@@ -42,10 +46,10 @@ export function ContentSection({ form, held, disabled, onChange }: Props) {
           disabled={disabled} error={heldMessage(held, 'max_guests')}
         />
       </div>
-      <TextField
-        label="Cover image link (optional)" value={form.cover_image_url} onChange={v => onChange({ cover_image_url: v })} inputMode="url"
-        disabled={disabled} error={heldMessage(held, 'cover_image_url')} placeholder="https://"
-        hint="A link that starts with https://. Uploading images comes later."
+      <CoverImageField
+        value={form.cover_image_url} disabled={disabled} uploadPath={coverUploadPath}
+        problem={heldMessage(held, 'cover_image_url') !== undefined}
+        onChange={v => onChange({ cover_image_url: v })} onUploadingChange={onCoverUploadingChange}
       />
       <TextField
         label="Magazine link (optional)" value={form.magazine_url} onChange={v => onChange({ magazine_url: v })} inputMode="url"

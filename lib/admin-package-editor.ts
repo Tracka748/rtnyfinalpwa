@@ -22,7 +22,7 @@ export const FIELD_LABELS: Record<FieldKey, string> = {
   subtitle: 'Subtitle',
   description: 'Description',
   price_note: 'Price note',
-  cover_image_url: 'Cover image link',
+  cover_image_url: 'Cover image',
   magazine_url: 'Magazine link',
   min_guests: 'Minimum guests',
   max_guests: 'Maximum guests',

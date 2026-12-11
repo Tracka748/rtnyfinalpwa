@@ -150,7 +150,7 @@ describe('buildDraftBody', () => {
     if (plan.kind === 'send') {
       expect(plan.body.meta).toEqual({ subtitle: 'New' })
       expect(plan.held).toHaveLength(1)
-      expect(plan.held[0]).toMatchObject({ field: 'cover_image_url', label: 'Cover image link' })
+      expect(plan.held[0]).toMatchObject({ field: 'cover_image_url', label: 'Cover image' })
       expect(plan.held[0].message).toContain('https')
     }
   })

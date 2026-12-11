@@ -30,6 +30,7 @@ import * as submitRoute from './[id]/versions/[versionId]/submit/route'
 import * as withdrawRoute from './[id]/versions/[versionId]/withdraw/route'
 import * as approveRoute from './[id]/versions/[versionId]/approve/route'
 import * as requestChangesRoute from './[id]/versions/[versionId]/request-changes/route'
+import * as coverImageRoute from './[id]/versions/[versionId]/cover-image/route'
 
 const ID = '11111111-1111-1111-1111-111111111111'
 const VERSION_ID = '22222222-2222-2222-2222-222222222222'
@@ -45,6 +46,7 @@ const cases: Array<{ name: string; handler: Handler; gate: Gate }> = [
   { name: 'POST packages/[id]/versions', handler: versionsRoute.POST, gate: 'manage' },
   { name: 'GET versions/[versionId]', handler: versionRoute.GET, gate: 'view' },
   { name: 'PUT versions/[versionId]/draft', handler: draftRoute.PUT, gate: 'manage' },
+  { name: 'POST versions/[versionId]/cover-image', handler: coverImageRoute.POST, gate: 'manage' },
   { name: 'POST versions/[versionId]/submit', handler: submitRoute.POST, gate: 'manage' },
   { name: 'POST versions/[versionId]/withdraw', handler: withdrawRoute.POST, gate: 'manage' },
   { name: 'POST versions/[versionId]/approve', handler: approveRoute.POST, gate: 'admin' },
@@ -57,6 +59,7 @@ const modules: Record<string, Record<string, unknown>> = {
   '[id]/versions/route': versionsRoute,
   '[id]/versions/[versionId]/route': versionRoute,
   '[id]/versions/[versionId]/draft/route': draftRoute,
+  '[id]/versions/[versionId]/cover-image/route': coverImageRoute,
   '[id]/versions/[versionId]/submit/route': submitRoute,
   '[id]/versions/[versionId]/withdraw/route': withdrawRoute,
   '[id]/versions/[versionId]/approve/route': approveRoute,
@@ -121,10 +124,10 @@ describe('package routes are gated before any work', () => {
     expect(h.requireCapability).not.toHaveBeenCalled()
   })
 
-  it('the gates are exactly: 3 view, 5 manage, 3 admin (approval has no capability)', () => {
+  it('the gates are exactly: 3 view, 6 manage, 3 admin (approval has no capability)', () => {
     const by = (g: Gate) => cases.filter(c => c.gate === g).map(c => c.name).sort()
     expect(by('view')).toEqual(['GET packages', 'GET packages/[id]', 'GET versions/[versionId]'])
-    expect(by('manage')).toHaveLength(5)
+    expect(by('manage')).toHaveLength(6)
     expect(by('admin')).toEqual(['PATCH packages/[id]', 'POST versions/[versionId]/approve', 'POST versions/[versionId]/request-changes'])
   })
 })

@@ -13,6 +13,7 @@ import { ComponentsEditor } from '@/components/admin/package-editor/ComponentsEd
 import { ComponentsSummary } from '@/components/admin/package-editor/ComponentsSummary'
 import { ConflictPanel } from '@/components/admin/package-editor/ConflictPanel'
 import { ContentSection } from '@/components/admin/package-editor/ContentSection'
+import { COVER_UPLOADING_TEXT } from '@/components/admin/package-editor/CoverImageField'
 import { EditorHeader } from '@/components/admin/package-editor/EditorHeader'
 import { PricingSection } from '@/components/admin/package-editor/PricingSection'
 import { ReviewNote } from '@/components/admin/package-editor/ReviewNote'
@@ -162,6 +163,15 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   const [busy, setBusy] = useState<'submit' | 'withdraw' | null>(null)
   const [actionMsg, setActionMsg] = useState<{ text: string; error: boolean } | null>(null)
   const [recheck, setRecheck] = useState(false)
+
+  // While a cover image uploads, Save, autosave and Submit for review wait. The upload itself never saves: it puts
+  // the new image in the cover field, and the normal draft save stores it like any other field.
+  const [coverUploading, setCoverUploadingState] = useState(false)
+  const coverUploadingRef = useRef(false)
+  const setCoverUploading = useCallback((next: boolean) => {
+    coverUploadingRef.current = next
+    setCoverUploadingState(next)
+  }, [])
 
   const editable = doc.editable
   const base = `/api/v1/admin/packages/${pkgId}/versions/${versionId}`
@@ -452,6 +462,7 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   // The reducer keeps its status until the queue starts the write.
   const save = useCallback(() => {
     const cur = sRef.current
+    if (coverUploadingRef.current) return // a cover image is still uploading
     if (!editable || (cur.status !== 'dirty' && cur.status !== 'error') || planFromState(cur).kind !== 'send') return
     applyStep(requestSave(qRef.current, FIELDS_KIND))
   }, [editable, applyStep])
@@ -459,15 +470,16 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   const saveRef = useRef(save)
   saveRef.current = save
 
-  // Autosave once a valid change has been quiet for a moment. Never while saving, in conflict, or read-only.
+  // Autosave once a valid change has been quiet for a moment. Never while saving, in conflict, read-only, or while a
+  // cover image uploads (it is scheduled again when the upload ends).
   useEffect(() => {
-    if (s.status !== 'dirty' || !editable) return
+    if (s.status !== 'dirty' || !editable || coverUploading) return
     const wait = Math.max(0, AUTOSAVE_MS - (Date.now() - s.lastEditAt))
     const t = setTimeout(() => {
       if (shouldAutosave(sRef.current, Date.now())) void saveRef.current()
     }, wait)
     return () => clearTimeout(t)
-  }, [s.status, s.lastEditAt, editable])
+  }, [s.status, s.lastEditAt, editable, coverUploading])
 
   // Warn before leaving with text or a list that is not saved.
   const compPending = isPending(queue, COMPONENTS_KIND)
@@ -475,11 +487,11 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
   useEffect(() => {
     const unsavedText = s.status === 'dirty' || s.status === 'saving' || s.status === 'error' || s.status === 'conflict' || s.held.length > 0
     const unsavedList = compChanged || compPending || compConflict !== null || compNeedsReload
-    if (!unsavedText && !unsavedList) return
+    if (!unsavedText && !unsavedList && !coverUploading) return
     const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
-  }, [s.status, s.held.length, compChanged, compPending, compConflict, compNeedsReload])
+  }, [s.status, s.held.length, compChanged, compPending, compConflict, compNeedsReload, coverUploading])
 
   const edit = (form: FormState) => send({ type: 'edit', form, now: Date.now() })
   const onContent = (patch: Partial<FormState>) => edit({ ...sRef.current.form, ...patch })
@@ -503,6 +515,7 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
       conflictOpen: compConflictRef.current !== null, needsReload: compNeedsReloadRef.current,
       pending: isPending(qRef.current, COMPONENTS_KIND),
     })
+    if (kind === 'submit' && coverUploadingRef.current) return // a cover image is still uploading
     if (busy || !isIdle(qRef.current) || (kind === 'submit' && (!canSubmit(cur).ok || listBlock() !== null))) return
     setBusy(kind)
     setActionMsg(null)
@@ -622,6 +635,9 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
       : listBlockReason !== null
         ? { ok: false, reason: listBlockReason }
         : submitCheck
+  // A cover image upload blocks Save and Submit for review until it ends, with the reason shown.
+  const submitGate = coverUploading ? { ok: false, reason: COVER_UPLOADING_TEXT } : submit
+  const saveNowGate = canSaveNow && !coverUploading
   const pricingError = heldMessage(s.held, 'pricing_terms')
   // Unsaved when the draft stopped being editable: the text, and the list if it differs from the last saved one.
   const lostText = !editable
@@ -650,7 +666,8 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
 
       {editable && (
         <SaveStatus
-          text={fieldsWaiting ? WAITING_TEXT : saveIndicatorText(s)} failed={s.status === 'error'} canSaveNow={canSaveNow} showSave={editable}
+          text={coverUploading ? COVER_UPLOADING_TEXT : fieldsWaiting ? WAITING_TEXT : saveIndicatorText(s)}
+          failed={s.status === 'error'} canSaveNow={saveNowGate} showSave={editable}
           onSaveNow={() => void save()}
         />
       )}
@@ -671,7 +688,10 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
 
       <UnsavedNotice items={lostText} />
 
-      <ContentSection form={s.form} held={s.held} disabled={locked} onChange={onContent} />
+      <ContentSection
+        form={s.form} held={s.held} disabled={locked} onChange={onContent}
+        coverUploadPath={`${base}/cover-image`} onCoverUploadingChange={setCoverUploading}
+      />
       <PricingSection pricing={s.form.pricing} error={pricingError} disabled={locked} onChange={onPricing} />
 
       {editable && compConflict && (
@@ -705,7 +725,7 @@ function Editor({ pkgId, versionId, initialDoc, initialHead, initialRouting }: E
       )}
 
       <WorkflowActions
-        status={status} editable={editable} canSubmit={submit} busy={busy} message={actionMsg} readiness={compIssues}
+        status={status} editable={editable} canSubmit={submitGate} busy={busy} message={actionMsg} readiness={compIssues}
         onSubmit={() => void transition('submit')} onWithdraw={() => void transition('withdraw')}
       />
 

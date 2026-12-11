@@ -456,7 +456,7 @@ describe('readability and layout', () => {
       expect(styledButtons, `${f} buttons`).toBe(buttons)
 
       const fields = (src.match(/<(?:input|select|textarea)\b/g) ?? []).length
-      const styledFields = (src.match(/className=\{(?:FIELD|AREA|RADIO)\}/g) ?? []).length
+      const styledFields = (src.match(/className=\{(?:FIELD|AREA|RADIO|FILE_INPUT)\}/g) ?? []).length
       expect(styledFields, `${f} fields`).toBe(fields)
     }
   })

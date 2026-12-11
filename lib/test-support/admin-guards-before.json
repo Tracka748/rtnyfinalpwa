@@ -265,6 +265,12 @@
       ],
       "guard": "requireAdmin"
     },
+    "packages/[id]/versions/[versionId]/cover-image": {
+      "methods": [
+        "POST"
+      ],
+      "guard": "requireCapability:PACKAGES_MANAGE"
+    },
     "packages/[id]/versions/[versionId]/draft": {
       "methods": [
         "PUT"
