@@ -8,7 +8,8 @@ export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
   title: 'Theme Packages | RTNY',
-  description: 'Brought to you by local curators and available as ready-to-book packages.',
+  description:
+    'Curated locally. Ready for your celebration. Explore creative themes and ready-to-book celebration packages brought to you by local curators.',
 }
 
 export default async function PackagesPage() {
